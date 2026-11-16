@@ -1491,6 +1491,7 @@ fn distribute_space_up_to_limits(
         for (index, track) in tracks.iter_mut().enumerate().filter(|(_, track)| track_is_affected(track)) {
             let increase = iteration_item_incurred_increase * track_distribution_proportion(track);
             if increase > 0.0
+                && track_affected_property(track) + track.item_incurred_increase < track_limit(track)
                 && track_affected_property(track) + track.item_incurred_increase + increase
                     <= track_limit(track) + THRESHOLD
             {
@@ -1518,6 +1519,26 @@ mod rounding_tests {
     use crate::style::{MaxTrackSizingFunction, MinTrackSizingFunction};
     use crate::style_helpers::TaffyAuto;
     use core::cell::Cell;
+
+    #[test]
+    fn small_free_space_does_not_grow_tracks_at_their_limit() {
+        for available in [0.005, f32::EPSILON * 8.0] {
+            let auto = GridTrack::new(MinTrackSizingFunction::AUTO, MaxTrackSizingFunction::AUTO);
+            let mut tracks = [auto.clone(), auto];
+            tracks[1].growth_limit = 1.0;
+            let remaining = distribute_space_up_to_limits(
+                available,
+                &mut tracks,
+                |_| true,
+                |_| 1.0,
+                |track| track.base_size,
+                |track| track.growth_limit,
+            );
+            assert_eq!(tracks[0].item_incurred_increase, 0.0);
+            assert_eq!(tracks[1].item_incurred_increase, available);
+            assert_eq!(remaining, 0.0);
+        }
+    }
 
     #[test]
     fn fit_content_growth_shares_space_with_unbounded_tracks() {
