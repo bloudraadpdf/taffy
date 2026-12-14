@@ -324,6 +324,13 @@ pub trait GridItemStyle: CoreStyle {
     fn grid_subgrid_margin(&self) -> crate::geometry::Rect<f32> {
         crate::geometry::Rect::ZERO
     }
+    /// The axes in which the preferred size of the item is an intrinsic size keyword (`min-content`, `max-content`
+    /// or `fit-content`). Such a size is measured from the content as `auto` is, but it is not `auto`: the item does
+    /// not stretch in that axis (CSS Box Alignment 3 §6.1).
+    #[inline(always)]
+    fn intrinsic_preferred_size(&self) -> Size<bool> {
+        Style::<Self::CustomIdent>::DEFAULT.intrinsic_preferred_size
+    }
     /// Defines which row in the grid the item should start and end at
     #[inline(always)]
     fn grid_row(&self) -> Line<GridPlacement<Self::CustomIdent>> {

@@ -664,6 +664,10 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
     pub grid_template_row_names: GridTrackVec<GridTrackVec<S>>,
 
     // Grid child properties
+    /// The axes in which the preferred size is an intrinsic size keyword: measured as `auto`, but not stretched
+    /// (CSS Box Alignment 3 §6.1).
+    #[cfg(feature = "grid")]
+    pub intrinsic_preferred_size: Size<bool>,
     /// Defines which row in the grid the item should start and end at
     #[cfg(feature = "grid")]
     pub grid_row: Line<GridPlacement<S>>,
@@ -763,6 +767,8 @@ impl<S: CheapCloneStr> Style<S> {
         grid_subgrid_margin: Rect::ZERO,
         #[cfg(feature = "grid")]
         grid_subgridded_axes: Size { width: false, height: false },
+        #[cfg(feature = "grid")]
+        intrinsic_preferred_size: Size { width: false, height: false },
         #[cfg(feature = "grid")]
         grid_row: Line { start: GridPlacement::<S>::Auto, end: GridPlacement::<S>::Auto },
         #[cfg(feature = "grid")]
@@ -1360,6 +1366,10 @@ impl<S: CheapCloneStr> GridItemStyle for Style<S> {
         self.grid_subgrid_margin
     }
     #[inline(always)]
+    fn intrinsic_preferred_size(&self) -> Size<bool> {
+        self.intrinsic_preferred_size
+    }
+    #[inline(always)]
     fn grid_row(&self) -> Line<GridPlacement<S>> {
         // TODO: Investigate eliminating clone
         self.grid_row.clone()
@@ -1384,6 +1394,10 @@ impl<T: GridItemStyle> GridItemStyle for &'_ T {
     #[inline(always)]
     fn grid_subgrid_margin(&self) -> Rect<f32> {
         (*self).grid_subgrid_margin()
+    }
+    #[inline(always)]
+    fn intrinsic_preferred_size(&self) -> Size<bool> {
+        (*self).intrinsic_preferred_size()
     }
     #[inline(always)]
     fn grid_row(&self) -> Line<GridPlacement<Self::CustomIdent>> {
@@ -1500,6 +1514,8 @@ mod tests {
             grid_subgrid_margin: Rect::ZERO,
             #[cfg(feature = "grid")]
             grid_subgridded_axes: Size { width: false, height: false },
+            #[cfg(feature = "grid")]
+            intrinsic_preferred_size: Size { width: false, height: false },
             #[cfg(feature = "grid")]
             grid_row: Line { start: GridPlacement::Auto, end: GridPlacement::Auto },
             #[cfg(feature = "grid")]
