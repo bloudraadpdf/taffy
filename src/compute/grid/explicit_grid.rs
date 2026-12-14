@@ -13,7 +13,8 @@ use super::MAX_GRID_TRACKS;
 use crate::{GenericGridTemplateComponent, GenericRepetition, GridContainerStyle};
 
 /// The auto-repeat fit strategy to use
-pub(crate) enum AutoRepeatStrategy {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AutoRepeatStrategy {
     /// If the grid container has a definite size or max size in the relevant axis:
     ///   - then the number of repetitions is the largest possible positive integer that does not cause the grid to overflow the content
     ///     box of its grid container.
@@ -160,41 +161,17 @@ pub(crate) fn compute_explicit_grid_size_in_axis(
                 .map(|sizing_function| track_definite_value(sizing_function, parent_size, &resolve_calc_value))
                 .sum::<f32>();
 
-            // We special case the first repetition here because the number of gaps in the first repetition
-            // depends on the number of non-repeating tracks in the template
-            let first_repetition_and_non_repeating_tracks_used_space = non_repeating_track_used_space
-                + per_repetition_track_used_space
-                + ((non_auto_repeating_track_count as u32 + repetition_track_count as u32).saturating_sub(1) as f32
-                    * gap_size);
-
-            // If a single repetition already overflows the container then we return 1 as the repetition count
-            // (the number of repetitions is floored at 1)
-            if first_repetition_and_non_repeating_tracks_used_space > inner_container_size {
-                1u32
-            } else {
-                let per_repetition_gap_used_space = (repetition_track_count as f32) * gap_size;
-                let per_repetition_used_space = per_repetition_track_used_space + per_repetition_gap_used_space;
-                let num_repetition_that_fit = (inner_container_size
-                    - first_repetition_and_non_repeating_tracks_used_space)
-                    / per_repetition_used_space;
-
-                // If the container size is a preferred or maximum size:
-                //   Then we return the maximum number of repetitions that fit into the container without overflowing.
-                // If the container size is a minimum size:
-                //   - Then we return the minimum number of repetitions required to overflow the size.
-                //
-                // In all cases we add the additional repetition that was already accounted for in the special-case computation above
-                // Note: as-casts from f32 to u32 saturate, so a huge or infinite number of repetitions
-                // (e.g. due to zero-sized tracks) resolves to u32::MAX and is clamped below
-                match auto_fit_strategy {
-                    AutoRepeatStrategy::MaxRepetitionsThatDoNotOverflow => {
-                        (floor(num_repetition_that_fit) as u32).saturating_add(1)
-                    }
-                    AutoRepeatStrategy::MinRepetitionsThatDoOverflow => {
-                        (ceil(num_repetition_that_fit) as u32).saturating_add(1)
-                    }
-                }
-            }
+            auto_repetition_count(
+                auto_fit_strategy,
+                inner_container_size,
+                AutoRepetitionTracks {
+                    fixed_size: non_repeating_track_used_space,
+                    fixed_track_count: u32::from(non_auto_repeating_track_count),
+                    repetition_size: per_repetition_track_used_space,
+                    repetition_track_count: u32::from(repetition_track_count),
+                    gap: gap_size,
+                },
+            )
         }
     };
 
@@ -214,6 +191,42 @@ pub(crate) fn compute_explicit_grid_size_in_axis(
         MAX_GRID_TRACKS as u32,
     ) as u16;
     (num_repetitions, grid_template_track_count)
+}
+
+/// The tracks of a template with an automatic repetition: the tracks outside the repetition and one repetition.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AutoRepetitionTracks {
+    /// The sum of the sizes of the tracks outside the repetition
+    pub fixed_size: f32,
+    /// The number of tracks outside the repetition
+    pub fixed_track_count: u32,
+    /// The sum of the sizes of the tracks of one repetition
+    pub repetition_size: f32,
+    /// The number of tracks of one repetition
+    pub repetition_track_count: u32,
+    /// The size of a gutter
+    pub gap: f32,
+}
+
+/// The number of repetitions of an automatic `repeat()` in the content box size `available` (CSS Grid 1 §7.2.3.2,
+/// CSS Grid 3 §3.1.1 for the sizes of an intrinsic repetition): the largest count that does not overflow `available`,
+/// or the smallest count that fills it for a minimum size. The count is at least one. A count that does not fit a
+/// `u32` (a repetition without size) saturates; the caller clamps it to the track limit.
+pub fn auto_repetition_count(strategy: AutoRepeatStrategy, available: f32, tracks: AutoRepetitionTracks) -> u32 {
+    // The first repetition is special: its gutters depend on the number of tracks outside the repetition.
+    let first_repetition_and_fixed_size = tracks.fixed_size
+        + tracks.repetition_size
+        + ((tracks.fixed_track_count + tracks.repetition_track_count).saturating_sub(1) as f32 * tracks.gap);
+    if first_repetition_and_fixed_size > available {
+        return 1;
+    }
+    let per_repetition_size = tracks.repetition_size + tracks.repetition_track_count as f32 * tracks.gap;
+    let further_repetitions = (available - first_repetition_and_fixed_size) / per_repetition_size;
+    // Casts from f32 to u32 saturate.
+    match strategy {
+        AutoRepeatStrategy::MaxRepetitionsThatDoNotOverflow => (floor(further_repetitions) as u32).saturating_add(1),
+        AutoRepeatStrategy::MinRepetitionsThatDoOverflow => (ceil(further_repetitions) as u32).saturating_add(1),
+    }
 }
 
 /// Resolve the track sizing functions of explicit tracks, automatically created tracks, and gutters
@@ -385,13 +398,37 @@ fn create_implicit_tracks(
 mod test {
     use super::compute_explicit_grid_size_in_axis;
     use super::initialize_grid_tracks;
-    use crate::compute::grid::explicit_grid::AutoRepeatStrategy;
+    use crate::compute::grid::explicit_grid::{auto_repetition_count, AutoRepeatStrategy, AutoRepetitionTracks};
     use crate::compute::grid::types::GridTrackKind;
     use crate::compute::grid::types::TrackCounts;
     use crate::compute::grid::util::*;
     use crate::geometry::AbsoluteAxis;
     use crate::prelude::*;
     use crate::sys::DefaultCheapStr;
+
+    #[test]
+    fn auto_repetition_count_fills_or_fulfils_the_available_size() {
+        let tracks = AutoRepetitionTracks {
+            fixed_size: 20.0,
+            fixed_track_count: 1,
+            repetition_size: 30.0,
+            repetition_track_count: 2,
+            gap: 5.0,
+        };
+        // One repetition with the fixed track takes 20 + 30 + 2 gaps = 60; each further one takes 30 + 2 gaps = 40.
+        for (available, fill, minimum) in [(59.0, 1, 1), (60.0, 1, 1), (99.0, 1, 2), (100.0, 2, 2), (141.0, 3, 4)] {
+            assert_eq!(
+                auto_repetition_count(AutoRepeatStrategy::MaxRepetitionsThatDoNotOverflow, available, tracks),
+                fill,
+                "fill in {available}"
+            );
+            assert_eq!(
+                auto_repetition_count(AutoRepeatStrategy::MinRepetitionsThatDoOverflow, available, tracks),
+                minimum,
+                "minimum in {available}"
+            );
+        }
+    }
 
     #[test]
     fn explicit_grid_sizing_no_repeats() {

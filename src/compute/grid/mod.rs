@@ -13,7 +13,8 @@ use crate::{
     JustifyContent, LayoutGridContainer, RequestedAxis,
 };
 use alignment::{align_and_position_item, align_tracks};
-use explicit_grid::{compute_explicit_grid_size_in_axis, initialize_grid_tracks, AutoRepeatStrategy};
+use explicit_grid::{compute_explicit_grid_size_in_axis, initialize_grid_tracks};
+pub use explicit_grid::{auto_repetition_count, AutoRepeatStrategy, AutoRepetitionTracks};
 use implicit_grid::compute_grid_size_estimate;
 use placement::{clamp_subgridded_axes, place_grid_items};
 use track_sizing::{
