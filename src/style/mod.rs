@@ -647,6 +647,10 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
     /// Virtual margins contributed by the edges of a subgrid.
     #[cfg(feature = "grid")]
     pub grid_subgrid_margin: Rect<f32>,
+    /// The axes in which the grid is a subgrid (`width`: its columns, `height`: its rows). A subgridded axis has no
+    /// implicit tracks (CSS Grid 2 §9).
+    #[cfg(feature = "grid")]
+    pub grid_subgridded_axes: Size<bool>,
 
     // Grid container named properties
     /// Defines the rectangular grid areas
@@ -757,6 +761,8 @@ impl<S: CheapCloneStr> Style<S> {
         grid_item_inline_axis: GridItemInlineAxis::Horizontal,
         #[cfg(feature = "grid")]
         grid_subgrid_margin: Rect::ZERO,
+        #[cfg(feature = "grid")]
+        grid_subgridded_axes: Size { width: false, height: false },
         #[cfg(feature = "grid")]
         grid_row: Line { start: GridPlacement::<S>::Auto, end: GridPlacement::<S>::Auto },
         #[cfg(feature = "grid")]
@@ -1188,6 +1194,10 @@ impl<S: CheapCloneStr> GridContainerStyle for Style<S> {
         self.grid_item_inline_axis
     }
     #[inline(always)]
+    fn grid_subgridded_axes(&self) -> Size<bool> {
+        self.grid_subgridded_axes
+    }
+    #[inline(always)]
     fn gap(&self) -> Size<LengthPercentage> {
         self.gap
     }
@@ -1316,6 +1326,10 @@ impl<T: GridContainerStyle> GridContainerStyle for &'_ T {
     #[inline(always)]
     fn grid_item_inline_axis(&self) -> GridItemInlineAxis {
         (*self).grid_item_inline_axis()
+    }
+    #[inline(always)]
+    fn grid_subgridded_axes(&self) -> Size<bool> {
+        (*self).grid_subgridded_axes()
     }
     #[inline(always)]
     fn gap(&self) -> Size<LengthPercentage> {
@@ -1484,6 +1498,8 @@ mod tests {
             grid_item_inline_axis: Default::default(),
             #[cfg(feature = "grid")]
             grid_subgrid_margin: Rect::ZERO,
+            #[cfg(feature = "grid")]
+            grid_subgridded_axes: Size { width: false, height: false },
             #[cfg(feature = "grid")]
             grid_row: Line { start: GridPlacement::Auto, end: GridPlacement::Auto },
             #[cfg(feature = "grid")]

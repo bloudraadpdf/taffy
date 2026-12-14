@@ -261,6 +261,13 @@ pub trait GridContainerStyle: CoreStyle {
         GridItemInlineAxis::Horizontal
     }
 
+    /// The axes in which the grid is a subgrid (`width`: its columns, `height`: its rows). A subgridded axis has no
+    /// implicit tracks: placement clamps each grid area to the explicit grid (CSS Grid 2 §9).
+    #[inline(always)]
+    fn grid_subgridded_axes(&self) -> Size<bool> {
+        Style::<Self::CustomIdent>::DEFAULT.grid_subgridded_axes
+    }
+
     /// How large should the gaps between items in a grid or flex container be?
     #[inline(always)]
     fn gap(&self) -> Size<LengthPercentage> {
