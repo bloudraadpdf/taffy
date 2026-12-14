@@ -1114,7 +1114,7 @@ fn distribute_item_space_to_base_size(
 
             // When distributing beyond limits, growth limits are ignored, but the argument
             // to any fit-content() max track sizing function still caps growth.
-            distribute_space_up_to_limits(
+            let extra_space = distribute_space_up_to_limits(
                 extra_space,
                 tracks,
                 |track| track_is_affected(track) && filter(track),
@@ -1122,6 +1122,21 @@ fn distribute_item_space_to_base_size(
                 get_base_size,
                 |track| track.fit_content_limit(axis_inner_node_size),
             );
+
+            // A fit-content() track that reaches its argument is treated as having a fixed max track sizing
+            // function. With no track of the filter left, the space for minimum contributions goes to all affected
+            // tracks (CSS Grid 2 §12.5.1). The space for max-content contributions stays within the argument, as in
+            // Chrome.
+            if extra_space > THRESHOLD && matches!(intrinsic_contribution_type, IntrinsicContributionType::Minimum) {
+                distribute_space_up_to_limits(
+                    extra_space,
+                    tracks,
+                    &track_is_affected,
+                    &track_distribution_proportion,
+                    get_base_size,
+                    |_| f32::INFINITY,
+                );
+            }
         }
 
         // 4. For each affected track, if the track’s item-incurred increase is larger than the track’s planned increase
