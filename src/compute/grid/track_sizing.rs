@@ -1,6 +1,6 @@
 //! Implements the track sizing algorithm
 //! <https://www.w3.org/TR/css-grid-1/#layout-algorithm>
-use super::types::{GridItem, GridTrack, TrackCounts};
+use super::types::{GridItem, GridTrack, GridTrackKind, TrackCounts};
 use super::util::{sum_f64, sum_f64_option};
 use crate::geometry::{AbsoluteAxis, AbstractAxis, Line, Size};
 use crate::style::{AlignContent, AlignContentKeyword, AlignSelf, AvailableSpace};
@@ -480,7 +480,8 @@ fn initialize_track_sizes(
             .unwrap_or(f32::INFINITY);
 
         // In all cases, if the growth limit is less than the base size, increase the growth limit to match the base size.
-        if track.growth_limit < track.base_size {
+        // A gutter does not grow: a percentage of an indefinite size is zero (css-align-3 §8.3).
+        if track.growth_limit < track.base_size || track.kind == GridTrackKind::Gutter {
             track.growth_limit = track.base_size;
         }
     }

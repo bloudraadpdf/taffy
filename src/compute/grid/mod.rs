@@ -585,6 +585,18 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
         return LayoutOutput::from_outer_size(container_border_box);
     }
 
+    // Against an indefinite size, a percentage track or gutter and a flexible track sized the tracks for the intrinsic
+    // size of the container (css-grid-2 §7.2.1, css-align-3 §8.3, css-sizing-3 §5.2.1). The layout sizes them again
+    // against that size, on the inline axis first: the nested run then does the block axis.
+    let uses_used_size = |tracks: &[GridTrack]| tracks.iter().any(|track| track.uses_percentage() || track.is_flexible());
+    for (axis, tracks) in [(AbstractAxis::Inline, &columns), (AbstractAxis::Block, &rows)] {
+        if definite_track_expansion_size.get(axis).is_none() && uses_used_size(tracks) {
+            let mut known_dimensions = known_dimensions;
+            known_dimensions.set(axis, Some(container_border_box.get(axis)));
+            return compute_grid_layout(tree, node, LayoutInput { known_dimensions, ..inputs });
+        }
+    }
+
     // 8. Track Alignment
 
     // Align columns
