@@ -671,6 +671,7 @@ fn compute_inner(
         #[cfg(feature = "content_size")]
         content_size: Size::ZERO,
         first_baselines: Point { x: None, y: first_baseline },
+        last_baselines: Point::NONE,
         top_margin: if own_margins_collapse_with_children.start {
             first_child_top_margin_set
         } else {

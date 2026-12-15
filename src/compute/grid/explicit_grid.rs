@@ -161,7 +161,7 @@ pub(crate) fn compute_explicit_grid_size_in_axis(
                 .map(|sizing_function| track_definite_value(sizing_function, parent_size, &resolve_calc_value))
                 .sum::<f32>();
 
-            auto_repetition_count(
+            self::auto_repetition_count(
                 auto_fit_strategy,
                 inner_container_size,
                 AutoRepetitionTracks {

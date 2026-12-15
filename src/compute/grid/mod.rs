@@ -741,7 +741,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             border,
         );
         item.location = aligned.location;
-        item.size = aligned.size;
+        item.border_box_size = aligned.size;
         item.baselines = aligned.baselines;
 
         #[cfg(feature = "content_size")]
@@ -940,7 +940,7 @@ fn container_baselines(items: &[GridItem]) -> Line<Point<Option<f32>>> {
             aligned.or_else(|| candidates.min_by_key(order))
         }?;
         let baselines = if last { candidate.baselines.end } else { candidate.baselines.start };
-        let extent = candidate.size.get(other);
+        let extent = candidate.border_box_size.get(other);
         Some(candidate.location.get(other) + baselines.get(other).unwrap_or(extent))
     };
     let baselines = |last| Point {

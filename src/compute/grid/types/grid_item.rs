@@ -165,7 +165,7 @@ pub(in super::super) struct GridItem {
     /// The final position of the border box. Used to compute the baselines of the container.
     pub location: Point<f32>,
     /// The final size of the border box. Used to compute the baselines of the container.
-    pub size: Size<f32>,
+    pub border_box_size: Size<f32>,
     /// The first and the last baselines of the laid-out item. Used to compute the baselines of the container.
     pub baselines: Line<Point<Option<f32>>>,
 }
@@ -213,7 +213,7 @@ impl GridItem {
             max_content_contribution_cache: Size::NONE,
             minimum_contribution_cache: Size::NONE,
             location: Point::ZERO,
-            size: Size::ZERO,
+            border_box_size: Size::ZERO,
             baselines: Line { start: Point::NONE, end: Point::NONE },
         }
     }
