@@ -4,7 +4,7 @@ use crate::compute::grid::util::{sum_f64, sum_f64_option};
 use crate::compute::grid::OriginZeroLine;
 use crate::geometry::{AbsoluteAxis, AbstractAxis};
 use crate::geometry::{Line, Point, Rect, Size};
-use crate::style::{AlignItems, AlignSelf, AvailableSpace, Dimension, LengthPercentageAuto, Overflow};
+use crate::style::{AlignItems, AlignItemsKeyword, AlignSelf, AvailableSpace, Dimension, LengthPercentageAuto, Overflow};
 use crate::tree::{
     InlinePercentageBasis, LayoutInput, LayoutPartialTree, LayoutPartialTreeExt, NodeId, RunMode, SizingMode,
 };
@@ -70,6 +70,15 @@ pub(in crate::compute::grid) enum GridItemOrigin {
     SubgridEdge,
 }
 
+/// The baseline-sharing group of a baseline-aligned item on one axis (CSS Box Alignment 3 §9.3)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::compute::grid) enum BaselineGroup {
+    /// The item aligns its first baseline with the items whose span starts at the same track
+    First,
+    /// The item aligns its last baseline with the items whose span ends at the same track
+    Last,
+}
+
 /// Represents a single grid item
 #[derive(Debug)]
 pub(in super::super) struct GridItem {
@@ -122,11 +131,10 @@ pub(in super::super) struct GridItem {
     pub align_self: AlignSelf,
     /// The item's justify_self property, or the parent's justify_items property is not set
     pub justify_self: AlignSelf,
-    /// The items first baseline (horizontal)
-    pub baseline: Option<f32>,
-    /// Shim for baseline alignment that acts like an extra top margin
-    /// TODO: Support last baseline and vertical text baselines
-    pub baseline_shim: f32,
+    /// The extra margins of the baseline-aligned item that align its baseline with the baselines of its
+    /// baseline-sharing group: at the start of an axis for a first baseline, at the end for a last baseline (CSS Grid 2
+    /// §12.5 step 1)
+    pub baseline_shim: Rect<f32>,
 
     /// The item's definite row-start and row-end (same as `row` field, except in a different coordinate system)
     /// (as indexes into the Vec<GridTrack> stored in a grid's AbstractAxisTracks)
@@ -154,10 +162,12 @@ pub(in super::super) struct GridItem {
     /// Cache for the max-content size
     pub max_content_contribution_cache: Size<Option<f32>>,
 
-    /// Final y position. Used to compute baseline alignment for the container.
-    pub y_position: f32,
-    /// Final height. Used to compute baseline alignment for the container.
-    pub height: f32,
+    /// The final position of the border box. Used to compute the baselines of the container.
+    pub location: Point<f32>,
+    /// The final size of the border box. Used to compute the baselines of the container.
+    pub size: Size<f32>,
+    /// The first and the last baselines of the laid-out item. Used to compute the baselines of the container.
+    pub baselines: Line<Point<Option<f32>>>,
 }
 
 impl GridItem {
@@ -191,8 +201,7 @@ impl GridItem {
             subgrid_margin: Rect::ZERO,
             align_self: style.align_self().unwrap_or(parent_align_items),
             justify_self: style.justify_self().unwrap_or(parent_justify_items),
-            baseline: None,
-            baseline_shim: 0.0,
+            baseline_shim: Rect::ZERO,
             row_indexes: Line { start: 0, end: 0 }, // Properly initialised later
             column_indexes: Line { start: 0, end: 0 }, // Properly initialised later
             crosses_flexible_row: false,            // Properly initialised later
@@ -203,8 +212,9 @@ impl GridItem {
             min_content_contribution_cache: Size::NONE,
             max_content_contribution_cache: Size::NONE,
             minimum_contribution_cache: Size::NONE,
-            y_position: 0.0,
-            height: 0.0,
+            location: Point::ZERO,
+            size: Size::ZERO,
+            baselines: Line { start: Point::NONE, end: Point::NONE },
         }
     }
 
@@ -237,6 +247,20 @@ impl GridItem {
         match axis {
             AbstractAxis::Block => self.row.span(),
             AbstractAxis::Inline => self.column.span(),
+        }
+    }
+
+    /// The baseline-sharing group of the item on `axis`, when it has baseline alignment there: `justify-self` on the
+    /// columns, `align-self` on the rows
+    pub fn baseline_group(&self, axis: AbstractAxis) -> Option<BaselineGroup> {
+        let alignment = match axis {
+            AbstractAxis::Inline => self.justify_self,
+            AbstractAxis::Block => self.align_self,
+        };
+        match alignment.keyword {
+            AlignItemsKeyword::Baseline => Some(BaselineGroup::First),
+            AlignItemsKeyword::LastBaseline => Some(BaselineGroup::Last),
+            _ => None,
         }
     }
 
@@ -483,25 +507,34 @@ impl GridItem {
         (Rect {
             left: self.margin.left.resolve_or_zero(edge_basis, |val, basis| tree.calc(val, basis)),
             right: self.margin.right.resolve_or_zero(edge_basis, |val, basis| tree.calc(val, basis)),
-            top: self.margin.top.resolve_or_zero(edge_basis, |val, basis| tree.calc(val, basis)) + self.baseline_shim,
+            top: self.margin.top.resolve_or_zero(edge_basis, |val, basis| tree.calc(val, basis)),
             bottom: self.margin.bottom.resolve_or_zero(edge_basis, |val, basis| tree.calc(val, basis)),
-        } + self.subgrid_margin)
+        } + self.subgrid_margin
+            + self.baseline_shim)
             .sum_axes()
     }
 
-    /// Resolve the physical top margin against the grid area's logical inline size
-    #[inline(always)]
-    pub fn resolved_margin_top(
+    /// The resolved margins of the item on `axis`, with the extra margins of its subgrids, against the logical inline
+    /// size of its grid area
+    pub fn resolved_axis_margins(
         &self,
+        axis: AbstractAxis,
         grid_area_size: Size<Option<f32>>,
         item_inline_axis: AbsoluteAxis,
-        contribution_axis: AbstractAxis,
         tree: &impl LayoutPartialTree,
-    ) -> f32 {
-        self.margin.top.resolve_or_zero(
-            inline_percentage_basis(grid_area_size, item_inline_axis, contribution_axis),
-            |val, basis| tree.calc(val, basis),
-        ) + self.subgrid_margin.top
+    ) -> Line<f32> {
+        let edge_basis = inline_percentage_basis(grid_area_size, item_inline_axis, axis);
+        let resolve = |margin: LengthPercentageAuto| margin.resolve_or_zero(edge_basis, |val, basis| tree.calc(val, basis));
+        match axis {
+            AbstractAxis::Inline => Line {
+                start: resolve(self.margin.left) + self.subgrid_margin.left,
+                end: resolve(self.margin.right) + self.subgrid_margin.right,
+            },
+            AbstractAxis::Block => Line {
+                start: resolve(self.margin.top) + self.subgrid_margin.top,
+                end: resolve(self.margin.bottom) + self.subgrid_margin.bottom,
+            },
+        }
     }
 
     /// Build the inline percentage basis passed to this item's child layout

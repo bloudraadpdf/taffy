@@ -65,7 +65,7 @@ fn cross_edge_distances(item: &FlexItem, line: &FlexLine, constants: &AlgoConsta
         AlignItemsKeyword::Start => rtl,
         AlignItemsKeyword::End => !rtl,
         AlignItemsKeyword::FlexStart | AlignItemsKeyword::Stretch => constants.is_wrap_reverse ^ rtl,
-        AlignItemsKeyword::FlexEnd => !(constants.is_wrap_reverse ^ rtl),
+        AlignItemsKeyword::FlexEnd | AlignItemsKeyword::LastBaseline => !(constants.is_wrap_reverse ^ rtl),
         AlignItemsKeyword::Center => return (Some(free / 2.0 + start), Some(free / 2.0 + end)),
         AlignItemsKeyword::Baseline => return (Some(item.offset_cross + start), None),
         AlignItemsKeyword::SelfStart | AlignItemsKeyword::SelfEnd => unreachable!(),

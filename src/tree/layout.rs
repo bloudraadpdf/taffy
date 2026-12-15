@@ -66,6 +66,25 @@ pub struct MeasureInput {
     pub axis: RequestedAxis,
 }
 
+/// The output of the measure function of a leaf: the size of its content box, and the baselines of its content from
+/// the start of its content box
+#[derive(Debug, Copy, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize))]
+pub struct MeasureOutput {
+    /// The size of the content of the leaf
+    pub size: Size<f32>,
+    /// The first baseline of the content in each dimension, if any
+    pub first_baselines: Point<Option<f32>>,
+    /// The last baseline of the content in each dimension, if any
+    pub last_baselines: Point<Option<f32>>,
+}
+
+impl From<Size<f32>> for MeasureOutput {
+    fn from(size: Size<f32>) -> Self {
+        Self { size, first_baselines: Point::NONE, last_baselines: Point::NONE }
+    }
+}
+
 /// A set of margins that are available for collapsing with for block layout's margin collapsing
 #[derive(Copy, Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
@@ -208,6 +227,8 @@ pub struct LayoutOutput {
     pub content_size: Size<f32>,
     /// The first baseline of the node in each dimension, if any
     pub first_baselines: Point<Option<f32>>,
+    /// The last baseline of the node in each dimension, if any (CSS Box Alignment 3 §9.1)
+    pub last_baselines: Point<Option<f32>>,
     /// Top margin that can be collapsed with. This is used for CSS block layout and can be set to
     /// `CollapsibleMarginSet::ZERO` for other layout modes that don't support margin collapsing
     pub top_margin: CollapsibleMarginSet,
@@ -226,6 +247,7 @@ impl LayoutOutput {
         #[cfg(feature = "content_size")]
         content_size: Size::ZERO,
         first_baselines: Point::NONE,
+        last_baselines: Point::NONE,
         top_margin: CollapsibleMarginSet::ZERO,
         bottom_margin: CollapsibleMarginSet::ZERO,
         margins_can_collapse_through: false,
@@ -245,10 +267,17 @@ impl LayoutOutput {
             #[cfg(feature = "content_size")]
             content_size,
             first_baselines,
+            last_baselines: Point::NONE,
             top_margin: CollapsibleMarginSet::ZERO,
             bottom_margin: CollapsibleMarginSet::ZERO,
             margins_can_collapse_through: false,
         }
+    }
+
+    /// This output with the last baselines `last_baselines`
+    #[must_use]
+    pub fn with_last_baselines(self, last_baselines: Point<Option<f32>>) -> Self {
+        Self { last_baselines, ..self }
     }
 
     /// Construct a `LayoutOutput` from just the container and content sizes

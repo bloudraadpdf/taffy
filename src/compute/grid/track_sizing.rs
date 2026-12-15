@@ -1,9 +1,9 @@
 //! Implements the track sizing algorithm
 //! <https://www.w3.org/TR/css-grid-1/#layout-algorithm>
-use super::types::{GridItem, GridTrack, GridTrackKind, TrackCounts};
+use super::types::{BaselineGroup, GridItem, GridTrack, GridTrackKind, TrackCounts};
 use super::util::{sum_f64, sum_f64_option};
 use crate::geometry::{AbsoluteAxis, AbstractAxis, Line, Size};
-use crate::style::{AlignContent, AlignContentKeyword, AlignSelf, AvailableSpace};
+use crate::style::{AlignContent, AlignContentKeyword, AvailableSpace};
 use crate::tree::{LayoutInput, LayoutPartialTree, LayoutPartialTreeExt, RequestedAxis, RunMode, SizingMode};
 use crate::util::sys::{f32_max, f32_min, Vec};
 use crate::util::MaybeMath;
@@ -302,7 +302,6 @@ pub(super) fn track_sizing_algorithm<Tree: LayoutPartialTree>(
     other_axis_tracks: &mut [GridTrack],
     items: &mut [GridItem],
     get_track_size_estimate: fn(&GridTrack, Option<f32>, &Tree) -> Option<f32>,
-    has_baseline_aligned_item: bool,
 ) {
     // 11.4 Initialise Track sizes
     // Initialize each track’s base size and growth limit.
@@ -310,17 +309,15 @@ pub(super) fn track_sizing_algorithm<Tree: LayoutPartialTree>(
     initialize_track_sizes(tree, axis_tracks, percentage_basis);
 
     // 11.5.1 Shim item baselines
-    if has_baseline_aligned_item {
-        resolve_item_baselines(
-            tree,
-            (axis, item_inline_axis),
-            axis_tracks,
-            other_axis_tracks,
-            items,
-            inner_node_size,
-            get_track_size_estimate,
-        );
-    }
+    resolve_item_baselines(
+        tree,
+        (axis, item_inline_axis),
+        axis_tracks,
+        other_axis_tracks,
+        items,
+        inner_node_size,
+        get_track_size_estimate,
+    );
 
     if axis_tracks.iter().all(|track| {
         !(track.has_intrinsic_sizing_function() || percentage_basis.is_none() && track.uses_percentage())
@@ -487,7 +484,12 @@ fn initialize_track_sizes(
     }
 }
 
-/// 11.5.1 Shim baseline-aligned items so their intrinsic size contributions reflect their baseline alignment.
+/// 11.5.1 Shims the baseline-aligned items of `axis` so that their intrinsic size contributions reflect their baseline
+/// alignment (CSS Grid 2 §12.5 step 1, CSS Box Alignment 3 §9.3). A first-baseline item shares a baseline with the
+/// first-baseline items whose span starts at the same track, a last-baseline item with the last-baseline items whose
+/// span ends at the same track. Each item gets an extra margin, at the start for a first baseline and at the end for a
+/// last baseline, that puts its baseline on the baseline furthest from that edge in its group. An item without a
+/// baseline on the axis has one synthesized from the end edge of its border box.
 fn resolve_item_baselines<Tree: LayoutPartialTree>(
     tree: &mut Tree,
     axes: (AbstractAxis, AbsoluteAxis),
@@ -498,84 +500,70 @@ fn resolve_item_baselines<Tree: LayoutPartialTree>(
     get_track_size_estimate: fn(&GridTrack, Option<f32>, &Tree) -> Option<f32>,
 ) {
     let (axis, item_inline_axis) = axes;
-    // Sort items by track in the other axis (row) start position so that we can iterate items in groups which
-    // are in the same track in the other axis (row)
-    let other_axis = axis.other();
-    items.sort_by_key(|item| item.placement(other_axis).start);
-
-    // Iterate over grid rows
-    let mut remaining_items = &mut items[0..];
-    while !remaining_items.is_empty() {
-        // Get the row index of the current row
-        let current_row = remaining_items[0].placement(other_axis).start;
-
-        // Find the item index of the first item that is in a different row (or None if we've reached the end of the list)
-        let next_row_first_item =
-            remaining_items.iter().position(|item| item.placement(other_axis).start != current_row);
-
-        // Use this index to split the `remaining_items` slice in two slices:
-        //    - A `row_items` slice containing the items (that start) in the current row
-        //    - A new `remaining_items` consisting of the remainder of the `remaining_items` slice
-        //      that hasn't been split off into `row_items
-        let row_items = if let Some(index) = next_row_first_item {
-            let (row_items, tail) = remaining_items.split_at_mut(index);
-            remaining_items = tail;
-            row_items
-        } else {
-            let row_items = remaining_items;
-            remaining_items = &mut [];
-            row_items
-        };
-
-        // Count how many items in *this row* are baseline aligned
-        // If a row has one or zero items participating in baseline alignment then baseline alignment is a no-op
-        // for those items and we skip further computations for that row
-        let row_baseline_item_count = row_items.iter().filter(|item| item.align_self == AlignSelf::BASELINE).count();
-        if row_baseline_item_count <= 1 {
+    let mut baselines = Vec::with_capacity(items.len());
+    for item in items.iter_mut() {
+        match axis {
+            AbstractAxis::Inline => (item.baseline_shim.left, item.baseline_shim.right) = (0.0, 0.0),
+            AbstractAxis::Block => (item.baseline_shim.top, item.baseline_shim.bottom) = (0.0, 0.0),
+        }
+        let Some(group) = item.baseline_group(axis) else {
+            baselines.push(None);
             continue;
-        }
+        };
+        let grid_area_size = item.grid_area_size(
+            axis,
+            axis_tracks,
+            other_axis_tracks,
+            inner_node_size,
+            |track, basis| get_track_size_estimate(track, basis, tree),
+            &|val, basis| tree.calc(val, basis),
+        );
+        let layout = tree.compute_child_layout(
+            item.node,
+            LayoutInput {
+                known_dimensions: Size::NONE,
+                parent_size: grid_area_size,
+                inline_percentage_basis: item.child_inline_percentage_basis(grid_area_size, item_inline_axis, axis),
+                available_space: grid_area_size
+                    .with(axis, None)
+                    .map(|size| size.map_or(AvailableSpace::MinContent, AvailableSpace::Definite)),
+                sizing_mode: SizingMode::InherentSize,
+                axis: RequestedAxis::Both,
+                run_mode: RunMode::PerformLayout,
+                vertical_margins_are_collapsible: Line::FALSE,
+            },
+        );
+        let extent = layout.size.get(axis);
+        let margins = item.resolved_axis_margins(axis, grid_area_size, item_inline_axis, tree);
+        // The distance of the baseline from the edge of the margin box that its group aligns to
+        let baseline = match group {
+            BaselineGroup::First => layout.first_baselines.get(axis).unwrap_or(extent) + margins.start,
+            BaselineGroup::Last => extent - layout.last_baselines.get(axis).unwrap_or(extent) + margins.end,
+        };
+        let line = match group {
+            BaselineGroup::First => item.placement_indexes(axis).start,
+            BaselineGroup::Last => item.placement_indexes(axis).end,
+        };
+        baselines.push(Some((group, line, baseline)));
+    }
 
-        // Compute the baselines of all items in the row
-        for item in row_items.iter_mut() {
-            let grid_area_size = item.grid_area_size(
-                axis,
-                axis_tracks,
-                other_axis_tracks,
-                inner_node_size,
-                |track, basis| get_track_size_estimate(track, basis, tree),
-                &|val, basis| tree.calc(val, basis),
-            );
-            let measured_size_and_baselines = tree.compute_child_layout(
-                item.node,
-                LayoutInput {
-                    known_dimensions: Size::NONE,
-                    parent_size: grid_area_size,
-                    inline_percentage_basis: item.child_inline_percentage_basis(grid_area_size, item_inline_axis, axis),
-                    available_space: grid_area_size
-                        .with(axis, None)
-                        .map(|size| size.map_or(AvailableSpace::MinContent, AvailableSpace::Definite)),
-                    sizing_mode: SizingMode::InherentSize,
-                    axis: RequestedAxis::Both,
-                    run_mode: RunMode::PerformLayout,
-                    vertical_margins_are_collapsible: Line::FALSE,
-                },
-            );
-
-            let baseline = measured_size_and_baselines.first_baselines.y;
-            let height = measured_size_and_baselines.size.height;
-
-            item.baseline = Some(
-                baseline.unwrap_or(height) + item.resolved_margin_top(grid_area_size, item_inline_axis, axis, tree),
-            );
-        }
-
-        // Compute the max baseline of all items in the row
-        let row_max_baseline =
-            row_items.iter().map(|item| item.baseline.unwrap_or(0.0)).max_by(|a, b| a.total_cmp(b)).unwrap();
-
-        // Compute the baseline shim for each item in the row
-        for item in row_items.iter_mut() {
-            item.baseline_shim = row_max_baseline - item.baseline.unwrap_or(0.0);
+    // The baseline of each group: the largest distance from its edge
+    for (index, item) in items.iter_mut().enumerate() {
+        let Some((group, line, baseline)) = baselines[index] else {
+            continue;
+        };
+        let shared = baselines
+            .iter()
+            .flatten()
+            .filter(|(other_group, other_line, _)| (*other_group, *other_line) == (group, line))
+            .map(|(_, _, baseline)| *baseline)
+            .fold(baseline, f32_max);
+        let shim = shared - baseline;
+        match (axis, group) {
+            (AbstractAxis::Inline, BaselineGroup::First) => item.baseline_shim.left = shim,
+            (AbstractAxis::Inline, BaselineGroup::Last) => item.baseline_shim.right = shim,
+            (AbstractAxis::Block, BaselineGroup::First) => item.baseline_shim.top = shim,
+            (AbstractAxis::Block, BaselineGroup::Last) => item.baseline_shim.bottom = shim,
         }
     }
 }

@@ -11,8 +11,8 @@ pub mod traits;
 
 pub use cache::{Cache, ClearState};
 pub use layout::{
-    CollapsibleMarginSet, InlinePercentageBasis, Layout, LayoutInput, LayoutOutput, MeasureInput, RequestedAxis,
-    RunMode, SizingMode,
+    CollapsibleMarginSet, InlinePercentageBasis, Layout, LayoutInput, LayoutOutput, MeasureInput, MeasureOutput,
+    RequestedAxis, RunMode, SizingMode,
 };
 pub use node::NodeId;
 pub(crate) use traits::LayoutPartialTreeExt;

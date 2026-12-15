@@ -3,7 +3,7 @@
 use crate::geometry::{Point, Size};
 use crate::style::{AvailableSpace, Position};
 use crate::tree::{CollapsibleMarginSet, RunMode};
-use crate::tree::{LayoutInput, LayoutOutput, SizingMode};
+use crate::tree::{LayoutInput, LayoutOutput, MeasureOutput, SizingMode};
 use crate::util::debug::debug_log;
 use crate::util::sys::f32_max;
 use crate::util::MaybeMath;
@@ -12,14 +12,15 @@ use crate::{BoxSizing, CoreStyle};
 use core::unreachable;
 
 /// Compute the size of a leaf node (node with no children)
-pub fn compute_leaf_layout<MeasureFunction>(
+pub fn compute_leaf_layout<MeasureFunction, Measured>(
     inputs: LayoutInput,
     style: &impl CoreStyle,
     resolve_calc_value: impl Fn(*const (), f32) -> f32,
     measure_function: MeasureFunction,
 ) -> LayoutOutput
 where
-    MeasureFunction: FnOnce(Size<Option<f32>>, Size<AvailableSpace>) -> Size<f32>,
+    MeasureFunction: FnOnce(Size<Option<f32>>, Size<AvailableSpace>) -> Measured,
+    Measured: Into<MeasureOutput>,
 {
     let LayoutInput {
         known_dimensions,
@@ -101,6 +102,7 @@ where
                 #[cfg(feature = "content_size")]
                 content_size: Size::ZERO,
                 first_baselines: Point::NONE,
+                last_baselines: Point::NONE,
                 top_margin: CollapsibleMarginSet::ZERO,
                 bottom_margin: CollapsibleMarginSet::ZERO,
                 margins_can_collapse_through: false,
@@ -134,7 +136,7 @@ where
 
     // Measure node
     let known_size = known_dimensions.or(node_size);
-    let measured_size = if reads_measured_size(
+    let measured = if reads_measured_size(
         known_size,
         cfg!(feature = "content_size"),
         has_styles_preventing_being_collapsed_through,
@@ -147,8 +149,15 @@ where
             },
             available_space,
         )
+        .into()
     } else {
-        Size::ZERO
+        MeasureOutput::from(Size::ZERO)
+    };
+    let measured_size = measured.size;
+    // The baselines of the content, from the start of the border box
+    let baselines = |baselines: Point<Option<f32>>| Point {
+        x: baselines.x.map(|baseline| baseline + content_box_inset.left),
+        y: baselines.y.map(|baseline| baseline + content_box_inset.top),
     };
     let clamped_size =
         known_size.unwrap_or(measured_size + content_box_inset.sum_axes()).maybe_clamp(node_min_size, node_max_size);
@@ -162,7 +171,8 @@ where
         size,
         #[cfg(feature = "content_size")]
         content_size: measured_size + padding.sum_axes(),
-        first_baselines: Point::NONE,
+        first_baselines: baselines(measured.first_baselines),
+        last_baselines: baselines(measured.last_baselines),
         top_margin: CollapsibleMarginSet::ZERO,
         bottom_margin: CollapsibleMarginSet::ZERO,
         margins_can_collapse_through: !has_styles_preventing_being_collapsed_through

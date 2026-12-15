@@ -78,6 +78,18 @@ pub(super) fn align_tracks(
     });
 }
 
+/// The final box of a grid item
+pub(super) struct AlignedItem {
+    /// The contribution of the item to the content size of the grid
+    pub(super) content_size_contribution: Size<f32>,
+    /// The position of the border box of the item
+    pub(super) location: Point<f32>,
+    /// The size of the border box of the item
+    pub(super) size: Size<f32>,
+    /// The first and the last baselines of the item, from the start of its border box
+    pub(super) baselines: Line<Point<Option<f32>>>,
+}
+
 /// Align and size a grid item into it's final position
 #[allow(clippy::too_many_arguments)]
 pub(super) fn align_and_position_item(
@@ -87,11 +99,11 @@ pub(super) fn align_and_position_item(
     grid_area: Rect<f32>,
     item_inline_axis: AbsoluteAxis,
     container_alignment_styles: InBothAbsAxis<Option<AlignItems>>,
-    baseline_shim: f32,
+    baseline_shim: Rect<f32>,
     direction: Direction,
     container_border_box_width: f32,
     container_border: Rect<f32>,
-) -> (Size<f32>, f32, f32) {
+) -> AlignedItem {
     let grid_area_size = Size { width: grid_area.right - grid_area.left, height: grid_area.bottom - grid_area.top };
     let item_inline_size = grid_area_size.get_abs(item_inline_axis);
     let edge_basis = Some(item_inline_size);
@@ -177,8 +189,12 @@ pub(super) fn align_and_position_item(
         style.margin().map(|margin| margin.resolve_to_option(item_inline_size, |val, basis| tree.calc(val, basis)));
 
     let grid_area_minus_item_margins_size = Size {
-        width: grid_area_size.width.maybe_sub(margin.left).maybe_sub(margin.right),
-        height: grid_area_size.height.maybe_sub(margin.top).maybe_sub(margin.bottom) - baseline_shim,
+        width: grid_area_size.width.maybe_sub(margin.left).maybe_sub(margin.right)
+            - baseline_shim.left
+            - baseline_shim.right,
+        height: grid_area_size.height.maybe_sub(margin.top).maybe_sub(margin.bottom)
+            - baseline_shim.top
+            - baseline_shim.bottom,
     };
 
     // If node is absolutely positioned and width is not set explicitly, then deduce it
@@ -250,8 +266,8 @@ pub(super) fn align_and_position_item(
                 parent_size: grid_area_size.map(Option::Some),
                 inline_percentage_basis: InlinePercentageBasis::Explicit(edge_basis),
                 available_space: Size {
-                    width: grid_area_size.width,
-                    height: grid_area_size.height - baseline_shim,
+                    width: grid_area_size.width - baseline_shim.left - baseline_shim.right,
+                    height: grid_area_size.height - baseline_shim.top - baseline_shim.bottom,
                 }
                 .map(AvailableSpace::Definite),
                 sizing_mode: SizingMode::InherentSize,
@@ -280,7 +296,7 @@ pub(super) fn align_and_position_item(
         position,
         inset_horizontal,
         margin.horizontal_components(),
-        0.0,
+        Line { start: baseline_shim.left, end: baseline_shim.right },
         direction,
     );
     let (y, y_margin) = align_item_within_area(
@@ -290,7 +306,7 @@ pub(super) fn align_and_position_item(
         position,
         inset_vertical,
         margin.vertical_components(),
-        baseline_shim,
+        Line { start: baseline_shim.top, end: baseline_shim.bottom },
         Direction::Ltr,
     );
 
@@ -330,7 +346,12 @@ pub(super) fn align_and_position_item(
     #[cfg(not(feature = "content_size"))]
     let contribution = Size::ZERO;
 
-    (contribution, y, height)
+    AlignedItem {
+        content_size_contribution: contribution,
+        location: Point { x, y },
+        size: Size { width, height },
+        baselines: Line { start: layout_output.first_baselines, end: layout_output.last_baselines },
+    }
 }
 
 /// Align and size a grid item along a single axis
@@ -342,11 +363,14 @@ pub(super) fn align_item_within_area(
     position: Position,
     inset: Line<Option<f32>>,
     margin: Line<Option<f32>>,
-    baseline_shim: f32,
+    baseline_shim: Line<f32>,
     direction: Direction,
 ) -> (f32, Line<f32>) {
-    // Calculate grid area dimension in the axis
-    let non_auto_margin = Line { start: margin.start.unwrap_or(0.0) + baseline_shim, end: margin.end.unwrap_or(0.0) };
+    // Calculate grid area dimension in the axis. The baseline shim is an extra margin (CSS Grid 2 §12.5 step 1).
+    let non_auto_margin = Line {
+        start: margin.start.unwrap_or(0.0) + baseline_shim.start,
+        end: margin.end.unwrap_or(0.0) + baseline_shim.end,
+    };
     let grid_area_size = f32_max(grid_area.end - grid_area.start, 0.0);
     let free_space = f32_max(grid_area_size - resolved_size - non_auto_margin.sum(), 0.0);
 
@@ -354,8 +378,8 @@ pub(super) fn align_item_within_area(
     let auto_margin_count = margin.start.is_none() as u8 + margin.end.is_none() as u8;
     let auto_margin_size = if auto_margin_count > 0 { free_space / auto_margin_count as f32 } else { 0.0 };
     let resolved_margin = Line {
-        start: margin.start.unwrap_or(auto_margin_size) + baseline_shim,
-        end: margin.end.unwrap_or(auto_margin_size),
+        start: margin.start.unwrap_or(auto_margin_size) + baseline_shim.start,
+        end: margin.end.unwrap_or(auto_margin_size) + baseline_shim.end,
     };
 
     let overflows = resolved_size + non_auto_margin.sum() > grid_area_size;
@@ -363,7 +387,7 @@ pub(super) fn align_item_within_area(
 
     // Compute offset in the axis
     let alignment_based_offset = match alignment_keyword {
-        // TODO: Add support for baseline alignment. For now we treat it as "start".
+        // A first-baseline item aligns to the start, past its baseline shim (CSS Box Alignment 3 §9.3)
         AlignItemsKeyword::Start
         | AlignItemsKeyword::FlexStart
         | AlignItemsKeyword::Baseline
@@ -374,7 +398,8 @@ pub(super) fn align_item_within_area(
                 resolved_margin.start
             }
         }
-        AlignItemsKeyword::End | AlignItemsKeyword::FlexEnd => {
+        // A last-baseline item aligns to the end, before its baseline shim
+        AlignItemsKeyword::End | AlignItemsKeyword::FlexEnd | AlignItemsKeyword::LastBaseline => {
             if direction.is_rtl() {
                 resolved_margin.start
             } else {

@@ -2,7 +2,7 @@
 //! <https://www.w3.org/TR/css-grid-1>
 use crate::geometry::{AbsoluteAxis, AbstractAxis, InBothAbsAxis};
 use crate::geometry::{Line, Point, Rect, Size};
-use crate::style::{AlignItems, AlignSelf, AvailableSpace, Position};
+use crate::style::{AlignItems, AvailableSpace, Position};
 use crate::tree::{Layout, LayoutInput, LayoutOutput, LayoutPartialTreeExt, NodeId, RunMode, SizingMode};
 use crate::util::debug::debug_log;
 use crate::util::sys::{f32_max, f32_min, GridTrackVec, Vec};
@@ -21,11 +21,14 @@ use placement::{clamp_subgridded_axes, place_grid_items};
 use track_sizing::{
     determine_if_item_crosses_flexible_or_intrinsic_tracks, resolve_item_track_indexes, track_sizing_algorithm,
 };
-use types::{CellOccupancyMatrix, GridItemOrigin, GridTrack, IntrinsicContribution, NamedLineResolver, TrackCounts};
+use types::{
+    BaselineGroup, CellOccupancyMatrix, GridItem, GridItemOrigin, GridTrack, IntrinsicContribution, NamedLineResolver,
+    TrackCounts,
+};
 use util::sum_f64;
 
 #[cfg(feature = "detailed_layout_info")]
-use types::{GridItem, GridTrackKind};
+use types::GridTrackKind;
 
 pub(crate) use types::{GridCoordinate, GridLine, OriginZeroLine, MAX_GRID_TRACKS, MAX_OZ_LINE, MIN_OZ_LINE};
 
@@ -370,9 +373,6 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     // Record this as a boolean (per-axis) on each item for later use in the track-sizing algorithm
     determine_if_item_crosses_flexible_or_intrinsic_tracks(&mut items, &columns, &rows);
 
-    // Determine if the grid has any baseline aligned items
-    let has_baseline_aligned_item = items.iter().any(|item| item.align_self == AlignSelf::BASELINE);
-
     // Run track sizing algorithm for Inline axis
     let column_sizing_items = subgrid::sizing_items(&mut items, AbstractAxis::Inline);
     track_sizing_algorithm(
@@ -392,7 +392,6 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
         |track: &GridTrack, parent_size: Option<f32>, tree: &Tree| {
             track.max_track_sizing_function.definite_value(parent_size, |val, basis| tree.calc(val, basis))
         },
-        has_baseline_aligned_item,
     );
     subgrid::hand_over_tracks(tree, &subgrid_spans, Some((&columns[..], final_col_counts)), None, false);
     let initial_column_sum = sum_f64(columns.iter().map(|track| track.base_size));
@@ -417,7 +416,6 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
         &mut columns,
         &mut items[..row_sizing_items],
         |track: &GridTrack, _, _| Some(track.base_size),
-        false, // TODO: Support baseline alignment in the vertical axis
     );
     subgrid::hand_over_tracks(
         tree,
@@ -557,7 +555,6 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             &mut rows,
             &mut items[..column_sizing_items],
             |track: &GridTrack, _, _| Some(track.base_size),
-            has_baseline_aligned_item,
         );
         subgrid::hand_over_tracks(tree, &subgrid_spans, Some((&columns[..], final_col_counts)), None, false);
 
@@ -629,7 +626,6 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
                 &mut columns,
                 &mut items[..row_sizing_items],
                 |track: &GridTrack, _, _| Some(track.base_size),
-                false, // TODO: Support baseline alignment in the vertical axis
             );
         }
     }
@@ -732,8 +728,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             left: columns[item.column_indexes.start as usize + 1].offset,
             right: columns[item.column_indexes.end as usize].offset,
         };
-        #[cfg_attr(not(feature = "content_size"), allow(unused_variables))]
-        let (content_size_contribution, y_position, height) = align_and_position_item(
+        let aligned = align_and_position_item(
             tree,
             item.node,
             index as u32,
@@ -745,12 +740,13 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             container_border_box.width,
             border,
         );
-        item.y_position = y_position;
-        item.height = height;
+        item.location = aligned.location;
+        item.size = aligned.size;
+        item.baselines = aligned.baselines;
 
         #[cfg(feature = "content_size")]
         {
-            item_content_size_contribution = item_content_size_contribution.f32_max(content_size_contribution);
+            item_content_size_contribution = item_content_size_contribution.f32_max(aligned.content_size_contribution);
         }
     }
 
@@ -848,23 +844,23 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             };
             drop(child_style);
 
-            // TODO: Baseline alignment support for absolutely positioned items (should check if is actually specified)
+            // An absolutely positioned item takes no part in baseline alignment (CSS Box Alignment 3 §9.3)
             #[cfg_attr(not(feature = "content_size"), allow(unused_variables))]
-            let (content_size_contribution, _, _) = align_and_position_item(
+            let aligned = align_and_position_item(
                 tree,
                 child,
                 order,
                 grid_area,
                 item_inline_axis,
                 container_alignment_styles,
-                0.0,
+                Rect::ZERO,
                 direction,
                 container_border_box.width,
                 border,
             );
             #[cfg(feature = "content_size")]
             {
-                absolute_content_size = absolute_content_size.f32_max(content_size_contribution);
+                absolute_content_size = absolute_content_size.f32_max(aligned.content_size_contribution);
             }
 
             order += 1;
@@ -895,28 +891,9 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
         return LayoutOutput::from_outer_size(container_border_box);
     }
 
-    // Determine the grid container baseline(s) (currently we only compute the first baseline)
-    let grid_container_baseline: f32 = {
-        // Sort items by row start position so that we can iterate items in groups which are in the same row
-        items.sort_by_key(|item| item.row_indexes.start);
-
-        // Get the row index of the first row containing items
-        let first_row = items[0].row_indexes.start;
-
-        // Create a slice of all of the items start in this row (taking advantage of the fact that we have just sorted the array)
-        let first_row_items = &items[0..].split(|item| item.row_indexes.start != first_row).next().unwrap();
-
-        // Check if any items in *this row* are baseline aligned
-        let row_has_baseline_item = first_row_items.iter().any(|item| item.align_self == AlignSelf::BASELINE);
-
-        let item = if row_has_baseline_item {
-            first_row_items.iter().find(|item| item.align_self == AlignSelf::BASELINE).unwrap()
-        } else {
-            &first_row_items[0]
-        };
-
-        item.y_position + item.baseline.unwrap_or(item.height)
-    };
+    // The baselines of the grid container (CSS Grid 2 §10.6): on each axis, the first baseline comes from the items in
+    // the first track that has items, the last baseline from the items in the last such track
+    let baselines = container_baselines(&items);
 
     // The container's own padding at the end of the content is part of its scrollable
     // overflow region, so it is included in the in-flow content size.
@@ -930,11 +907,47 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     #[cfg(not(feature = "content_size"))]
     let content_size = item_content_size_contribution;
 
-    LayoutOutput::from_sizes_and_baselines(
-        container_border_box,
-        content_size,
-        Point { x: None, y: Some(grid_container_baseline) },
-    )
+    LayoutOutput::from_sizes_and_baselines(container_border_box, content_size, baselines.start)
+        .with_last_baselines(baselines.end)
+}
+
+/// The first and the last baselines of a grid container with the laid-out items `items` on each axis (CSS Grid 2
+/// §10.6). The first baseline comes from the items whose span starts at the first track that has items: from the first
+/// of them in grid order that aligns its first baseline in that axis, else from the first of them in grid order. The
+/// last baseline comes from the items whose span ends at the last track that has items, from the last of them. An item
+/// without a baseline has one synthesized from the end edge of its border box.
+fn container_baselines(items: &[GridItem]) -> Line<Point<Option<f32>>> {
+    let axis_baseline = |axis: AbstractAxis, last: bool| {
+        let other = axis.other();
+        let edge = |item: &&GridItem| {
+            let lines = item.placement_indexes(other);
+            if last {
+                lines.end
+            } else {
+                lines.start
+            }
+        };
+        let track = if last { items.iter().map(|item| edge(&item)).max() } else { items.iter().map(|item| edge(&item)).min() }?;
+        let group = if last { BaselineGroup::Last } else { BaselineGroup::First };
+        // Grid order: along the other axis first, then along this axis
+        let order = |item: &&GridItem| (item.placement_indexes(axis).start, item.source_order);
+        let candidates = items.iter().filter(|item| edge(item) == track);
+        let candidate = if last {
+            let aligned = candidates.clone().filter(|item| item.baseline_group(other) == Some(group)).max_by_key(order);
+            aligned.or_else(|| candidates.max_by_key(order))
+        } else {
+            let aligned = candidates.clone().filter(|item| item.baseline_group(other) == Some(group)).min_by_key(order);
+            aligned.or_else(|| candidates.min_by_key(order))
+        }?;
+        let baselines = if last { candidate.baselines.end } else { candidate.baselines.start };
+        let extent = candidate.size.get(other);
+        Some(candidate.location.get(other) + baselines.get(other).unwrap_or(extent))
+    };
+    let baselines = |last| Point {
+        x: axis_baseline(AbstractAxis::Block, last),
+        y: axis_baseline(AbstractAxis::Inline, last),
+    };
+    Line { start: baselines(false), end: baselines(true) }
 }
 
 /// Reverses only non-gutter column tracks in-place while preserving line/gutter slots.
@@ -1165,6 +1178,8 @@ pub struct DetailedGridItemsInfo {
     pub column_start: u16,
     /// column-end with 1-indexed grid line numbers
     pub column_end: u16,
+    /// The extra margins that align the baseline of the item with its baseline-sharing group (CSS Grid 2 §12.5 step 1)
+    pub baseline_shim: Rect<f32>,
 }
 
 /// Grid area information from the placement algorithm
@@ -1184,6 +1199,7 @@ impl DetailedGridItemsInfo {
             row_end: to_one_indexed_grid_line(grid_item.row_indexes.end),
             column_start: to_one_indexed_grid_line(grid_item.column_indexes.start),
             column_end: to_one_indexed_grid_line(grid_item.column_indexes.end),
+            baseline_shim: grid_item.baseline_shim,
         }
     }
 }
