@@ -60,7 +60,10 @@ pub use self::block::{compute_block_layout, BlockContext, BlockFormattingContext
 pub use self::flexbox::{balanced_flex_line_ends, compute_flexbox_layout};
 
 #[cfg(feature = "grid")]
-pub use self::grid::{auto_repetition_count, compute_grid_layout, AutoRepeatStrategy, AutoRepetitionTracks};
+pub use self::grid::{
+    auto_repetition_count, compute_grid_layout, AutoRepeatStrategy, AutoRepetitionTracks, SubgridAxisTracks,
+    SubgridTracks, SubgridUsedTracks,
+};
 
 #[cfg(feature = "float_layout")]
 pub use self::float::{BfcSlot, ContentSlot, FloatContext, FloatIntrinsicWidthCalculator};

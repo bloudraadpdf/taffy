@@ -141,6 +141,8 @@ use crate::{BlockContainerStyle, BlockContext, BlockItemStyle};
 
 #[cfg(all(feature = "grid", feature = "detailed_layout_info"))]
 use crate::compute::grid::DetailedGridInfo;
+#[cfg(feature = "grid")]
+use crate::compute::grid::SubgridTracks;
 
 /// Taffy's abstraction for downward tree traversal.
 ///
@@ -278,6 +280,16 @@ pub trait LayoutGridContainer: LayoutPartialTree {
 
     /// Get the child's styles
     fn get_grid_child_style(&self, child_node_id: NodeId) -> Self::GridItemStyle<'_>;
+
+    /// The tracks that the parent grid of the subgrid `node_id` gave it in its subgridded axes (CSS Grid 2 §9)
+    fn get_subgrid_tracks(&self, _node_id: NodeId) -> Option<SubgridTracks<Self::CustomIdent>> {
+        None
+    }
+
+    /// Gives the subgrid `node_id` the tracks of its parent grid in its subgridded axes (CSS Grid 2 §9). The layout of
+    /// the subgrid depends on them: a tree that keeps them must also discard the cached layouts of `node_id` when
+    /// they change. A tree that does not keep them lays out each subgrid with tracks of its own.
+    fn set_subgrid_tracks(&mut self, _node_id: NodeId, _tracks: SubgridTracks<Self::CustomIdent>) {}
 
     /// Set the node's detailed grid information
     ///

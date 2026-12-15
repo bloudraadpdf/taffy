@@ -123,53 +123,7 @@ pub(super) fn place_grid_items<'a, S, ChildIter>(
         .filter(|(_, _, placement, _)| placement.horizontal.is_definite() && placement.vertical.is_definite())
         .for_each(|(index, child_node, child_placement, style)| {
             idx += 1;
-            /// Clamps the grid area of each item to the explicit grid on each subgridded axis of `subgridded`, and drops the
-/// implicit tracks of those axes. A subgrid has no implicit tracks in a subgridded axis: its items are placed with
-/// hypothetical implicit lines, then each area is clamped as in an overly large grid (CSS Grid 2 §9). An area that
-/// extends past an edge of the explicit grid ends at that edge. An area wholly outside it spans the one track at
-/// that edge.
-pub(super) fn clamp_subgridded_axes(
-    cell_occupancy_matrix: &mut CellOccupancyMatrix,
-    items: &mut [GridItem],
-    subgridded: Size<bool>,
-) {
-    let bounded = |counts: TrackCounts, subgridded: bool| {
-        if subgridded && counts.explicit > 0 {
-            TrackCounts::from_raw(0, counts.explicit, 0)
-        } else {
-            counts
-        }
-    };
-    let columns = *cell_occupancy_matrix.track_counts(AbsoluteAxis::Horizontal);
-    let rows = *cell_occupancy_matrix.track_counts(AbsoluteAxis::Vertical);
-    let (bounded_columns, bounded_rows) = (bounded(columns, subgridded.width), bounded(rows, subgridded.height));
-    if bounded_columns == columns && bounded_rows == rows {
-        return;
-    }
-    let clamp = |line: Line<OriginZeroLine>, explicit: u16| {
-        let last = explicit as i16;
-        if line.end.0 <= 0 {
-            Line { start: OriginZeroLine(0), end: OriginZeroLine(1) }
-        } else if line.start.0 >= last {
-            Line { start: OriginZeroLine(last - 1), end: OriginZeroLine(last) }
-        } else {
-            Line { start: OriginZeroLine(line.start.0.max(0)), end: OriginZeroLine(line.end.0.min(last)) }
-        }
-    };
-    let mut clamped = CellOccupancyMatrix::with_track_counts(bounded_columns, bounded_rows);
-    for item in items {
-        if bounded_columns != columns {
-            item.column = clamp(item.column, columns.explicit);
-        }
-        if bounded_rows != rows {
-            item.row = clamp(item.row, rows.explicit);
-        }
-        clamped.mark_area_as(AbsoluteAxis::Horizontal, item.column, item.row, CellOccupancyState::DefinitelyPlaced);
-    }
-    *cell_occupancy_matrix = clamped;
-}
-
-#[cfg(test)]
+            #[cfg(test)]
             println!("Definite Item {idx}\n==============");
 
             let (row_span, col_span) =
@@ -314,6 +268,52 @@ pub(super) fn clamp_subgridded_axes(
                 (false, true) => (primary_span.start, secondary_span.start),
             };
         });
+}
+
+/// Clamps the grid area of each item to the explicit grid on each subgridded axis of `subgridded`, and drops the
+/// implicit tracks of those axes. A subgrid has no implicit tracks in a subgridded axis: its items are placed with
+/// hypothetical implicit lines, then each area is clamped as in an overly large grid (CSS Grid 2 §9). An area that
+/// extends past an edge of the explicit grid ends at that edge. An area wholly outside it spans the one track at
+/// that edge.
+pub(super) fn clamp_subgridded_axes(
+    cell_occupancy_matrix: &mut CellOccupancyMatrix,
+    items: &mut [GridItem],
+    subgridded: Size<bool>,
+) {
+    let bounded = |counts: TrackCounts, subgridded: bool| {
+        if subgridded && counts.explicit > 0 {
+            TrackCounts::from_raw(0, counts.explicit, 0)
+        } else {
+            counts
+        }
+    };
+    let columns = *cell_occupancy_matrix.track_counts(AbsoluteAxis::Horizontal);
+    let rows = *cell_occupancy_matrix.track_counts(AbsoluteAxis::Vertical);
+    let (bounded_columns, bounded_rows) = (bounded(columns, subgridded.width), bounded(rows, subgridded.height));
+    if bounded_columns == columns && bounded_rows == rows {
+        return;
+    }
+    let clamp = |line: Line<OriginZeroLine>, explicit: u16| {
+        let last = explicit as i16;
+        if line.end.0 <= 0 {
+            Line { start: OriginZeroLine(0), end: OriginZeroLine(1) }
+        } else if line.start.0 >= last {
+            Line { start: OriginZeroLine(last - 1), end: OriginZeroLine(last) }
+        } else {
+            Line { start: OriginZeroLine(line.start.0.max(0)), end: OriginZeroLine(line.end.0.min(last)) }
+        }
+    };
+    let mut clamped = CellOccupancyMatrix::with_track_counts(bounded_columns, bounded_rows);
+    for item in items {
+        if bounded_columns != columns {
+            item.column = clamp(item.column, columns.explicit);
+        }
+        if bounded_rows != rows {
+            item.row = clamp(item.row, rows.explicit);
+        }
+        clamped.mark_area_as(AbsoluteAxis::Horizontal, item.column, item.row, CellOccupancyState::DefinitelyPlaced);
+    }
+    *cell_occupancy_matrix = clamped;
 }
 
 /// 8.5. Grid Item Placement Algorithm

@@ -1,0 +1,486 @@
+//! Subgrids (CSS Grid 2 §9)
+//!
+//! A subgridded axis has no tracks of its own: the subgrid takes the parent tracks that it spans. Its items are items
+//! of the parent grid on that axis, so they size the parent tracks. Each one carries an extra margin for the margin,
+//! border and padding of the subgrid at each edge that it touches, and for half the difference between the gaps at
+//! each inner gutter that it touches. Once the parent sizes its tracks, it hands their sizes, gutters and line names
+//! to the subgrid.
+use super::explicit_grid::{compute_explicit_grid_size_in_axis, AutoRepeatStrategy};
+use super::implicit_grid::compute_grid_size_estimate;
+use super::placement::{clamp_subgridded_axes, place_grid_items};
+use super::types::{CellOccupancyMatrix, GridItem, GridItemOrigin, GridTrack, NamedLineResolver, TrackCounts};
+use super::OriginZeroLine;
+use crate::geometry::{AbsoluteAxis, AbstractAxis, Line, Rect, Size};
+use crate::style::{AlignItems, LengthPercentage, MaxTrackSizingFunction, MinTrackSizingFunction, Position};
+use crate::tree::{LayoutPartialTreeExt, NodeId};
+use crate::util::sys::{GridTrackVec, Vec};
+use crate::util::ResolveOrZero;
+use crate::{BoxGenerationMode, CheapCloneStr, CoreStyle, GridContainerStyle, LayoutGridContainer};
+
+/// The tracks that a subgrid takes from its parent grid in its subgridded axes (CSS Grid 2 §9)
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SubgridTracks<S: CheapCloneStr> {
+    /// The parent tracks of the columns, when they are subgridded
+    pub columns: Option<SubgridAxisTracks<S>>,
+    /// The parent tracks of the rows, when they are subgridded
+    pub rows: Option<SubgridAxisTracks<S>>,
+}
+
+impl<S: CheapCloneStr> SubgridTracks<S> {
+    /// The parent tracks of `axis`
+    pub fn axis(&self, axis: AbsoluteAxis) -> Option<&SubgridAxisTracks<S>> {
+        match axis {
+            AbsoluteAxis::Horizontal => self.columns.as_ref(),
+            AbsoluteAxis::Vertical => self.rows.as_ref(),
+        }
+    }
+}
+
+/// The parent tracks that one subgridded axis spans, in the order of the lines of the subgrid
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SubgridAxisTracks<S: CheapCloneStr> {
+    /// The names of the parent lines of the span: one set per line, from the first line of the subgrid
+    pub line_names: Vec<Vec<S>>,
+    /// The used sizes of the spanned parent tracks, or `None` before the parent sizes them
+    pub sizes: Option<Vec<f32>>,
+    /// The used parent gutters between the spanned tracks, with the space that content alignment puts there
+    pub gutters: Vec<f32>,
+}
+
+impl<S: CheapCloneStr> SubgridAxisTracks<S> {
+    /// The number of parent tracks that the subgrid spans
+    pub fn track_count(&self) -> u16 {
+        u16::try_from(self.line_names.len().saturating_sub(1)).unwrap_or(u16::MAX)
+    }
+
+    /// The tracks of the subgrid on this axis, once the parent has sized its tracks (CSS Grid 2 §9). Each track keeps
+    /// the extent of its parent track, less the edges `edges` of the subgrid (its margin, border, padding and
+    /// scrollbar gutter) at the first and the last track, and less half the difference between the gutters at each
+    /// inner gutter. `gap` gives the gap of the subgrid for the extent of its content box, or `None` when it is
+    /// `normal`: then the subgrid keeps the parent gutters.
+    pub fn used_tracks(&self, edges: Line<f32>, gap: impl FnOnce(f32) -> Option<f32>) -> Option<SubgridUsedTracks> {
+        let sizes = self.sizes.as_deref().filter(|sizes| !sizes.is_empty())?;
+        let parent_gutter = |index: usize| self.gutters.get(index).copied().unwrap_or(0.0);
+        let last = sizes.len() - 1;
+        let extent = sizes.iter().sum::<f32>() + (0..last).map(parent_gutter).sum::<f32>();
+        let gap = gap(extent - edges.start - edges.end);
+        let half_difference = |index: usize| gap.map_or(0.0, |gap| (parent_gutter(index) - gap) / 2.0);
+
+        // The start and the end of each track, from the start of the grid area of the subgrid
+        let mut parent_start = 0.0;
+        let areas: Vec<Line<f32>> = sizes
+            .iter()
+            .enumerate()
+            .map(|(index, &size)| {
+                let parent_end = parent_start + size;
+                let area = Line {
+                    start: if index == 0 { edges.start } else { parent_start - half_difference(index - 1) },
+                    end: if index == last { extent - edges.end } else { parent_end + half_difference(index) },
+                };
+                parent_start = parent_end + parent_gutter(index);
+                area
+            })
+            .collect();
+        Some(SubgridUsedTracks {
+            sizes: areas.iter().map(|area| (area.end - area.start).max(0.0)).collect(),
+            gutters: areas.windows(2).map(|pair| (pair[1].start - pair[0].end).max(0.0)).collect(),
+        })
+    }
+}
+
+/// The used tracks of a subgrid on a subgridded axis
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct SubgridUsedTracks {
+    /// The extent of each track
+    pub sizes: Vec<f32>,
+    /// The extent of each gutter between the tracks
+    pub gutters: Vec<f32>,
+}
+
+/// The parent lines that one subgridded axis of a subgrid spans
+#[derive(Debug)]
+struct SpanAxis<S: CheapCloneStr> {
+    /// The parent lines at the edges of the span, in the order of the parent tracks
+    lines: Line<OriginZeroLine>,
+    /// The lines of the subgrid run against the lines of the parent
+    reversed: bool,
+    /// The parent line names of each line of the span, in the order of the lines of the subgrid
+    line_names: Vec<Vec<S>>,
+}
+
+/// A subgrid among the items of a grid, with the parent lines that each subgridded axis spans
+#[derive(Debug)]
+pub(super) struct SubgridSpan<S: CheapCloneStr> {
+    /// The subgrid
+    node: NodeId,
+    /// The span of the columns and of the rows, on each subgridded axis
+    axes: Size<Option<SpanAxis<S>>>,
+}
+
+impl<S: CheapCloneStr> SubgridSpan<S> {
+    /// The span of `axis`, when it is subgridded
+    fn axis(&self, axis: AbsoluteAxis) -> Option<&SpanAxis<S>> {
+        match axis {
+            AbsoluteAxis::Horizontal => self.axes.width.as_ref(),
+            AbsoluteAxis::Vertical => self.axes.height.as_ref(),
+        }
+    }
+}
+
+/// The grid whose items include the items of its subgrids: its named lines, its gaps, and the basis of the
+/// percentages of the edges of its subgrids
+pub(super) struct SubgridParent<'a, S: CheapCloneStr> {
+    /// The named lines of the grid
+    pub(super) resolver: &'a NamedLineResolver<S>,
+    /// The used gaps of the grid
+    pub(super) gap: Size<f32>,
+    /// The basis of the percentages of the margins, borders and paddings of the subgrids
+    pub(super) edge_basis: Option<f32>,
+}
+
+/// The lines of `item` on `axis`
+fn axis_lines(item: &GridItem, axis: AbsoluteAxis) -> Line<OriginZeroLine> {
+    match axis {
+        AbsoluteAxis::Horizontal => item.column,
+        AbsoluteAxis::Vertical => item.row,
+    }
+}
+
+/// Sets the lines of `item` on `axis`
+fn set_axis_lines(item: &mut GridItem, axis: AbsoluteAxis, lines: Line<OriginZeroLine>) {
+    match axis {
+        AbsoluteAxis::Horizontal => item.column = lines,
+        AbsoluteAxis::Vertical => item.row = lines,
+    }
+}
+
+/// The start and the end of `rect` on `axis`
+fn rect_axis(rect: Rect<f32>, axis: AbsoluteAxis) -> Line<f32> {
+    match axis {
+        AbsoluteAxis::Horizontal => Line { start: rect.left, end: rect.right },
+        AbsoluteAxis::Vertical => Line { start: rect.top, end: rect.bottom },
+    }
+}
+
+/// Sets the start and the end of `rect` on `axis`
+fn set_rect_axis(rect: &mut Rect<f32>, axis: AbsoluteAxis, value: Line<f32>) {
+    match axis {
+        AbsoluteAxis::Horizontal => (rect.left, rect.right) = (value.start, value.end),
+        AbsoluteAxis::Vertical => (rect.top, rect.bottom) = (value.start, value.end),
+    }
+}
+
+/// The margin, border, padding and scrollbar gutter of the subgrid `style` at each edge: the space between the edges
+/// of its grid area and its content box (CSS Grid 2 §9)
+pub(super) fn subgrid_edges(
+    style: &impl CoreStyle,
+    edge_basis: Option<f32>,
+    calc: impl Fn(*const (), f32) -> f32 + Copy,
+) -> Rect<f32> {
+    let margin: Rect<f32> = style.margin().resolve_or_zero(edge_basis, calc);
+    let border: Rect<f32> = style.border().resolve_or_zero(edge_basis, calc);
+    let padding: Rect<f32> = style.padding().resolve_or_zero(edge_basis, calc);
+    margin + border + padding + crate::compute::scrollbar_gutters(style)
+}
+
+/// The gap of the subgrid `style` on `axis`, or `None` when it is `normal`: then the subgrid keeps the gutters of its
+/// parent (CSS Grid 2 §9)
+pub(super) fn subgrid_gap(
+    style: &impl GridContainerStyle,
+    axis: AbsoluteAxis,
+    basis: Option<f32>,
+    calc: impl Fn(*const (), f32) -> f32,
+) -> Option<f32> {
+    (!style.grid_normal_gap().get_abs(axis)).then(|| style.gap().get_abs(axis).resolve_or_zero(basis, calc))
+}
+
+/// Adds to `items`, the children of a grid, the items of each subgrid among them on its subgridded axes (CSS Grid 2
+/// §9). A subgrid sizes no track of a subgridded axis: its items do, each in the parent lines of its area and with the
+/// extra margins of the subgrid edges and gaps that it touches. Returns the parent lines of each subgrid.
+pub(super) fn collect_subgrid_items<Tree: LayoutGridContainer>(
+    tree: &Tree,
+    items: &mut Vec<GridItem>,
+    parent: &SubgridParent<'_, Tree::CustomIdent>,
+) -> Vec<SubgridSpan<Tree::CustomIdent>> {
+    let mut spans = Vec::new();
+    for index in 0..items.len() {
+        let node = items[index].node;
+        let style = tree.get_grid_container_style(node);
+        let subgridded = style.grid_subgridded_axes();
+        let reversed = style.grid_subgrid_reversed_axes();
+        drop(style);
+        if !subgridded.width && !subgridded.height {
+            continue;
+        }
+        let item = &mut items[index];
+        item.sizes_tracks = Size { width: !subgridded.width, height: !subgridded.height };
+        let area = Size { width: item.column, height: item.row };
+        let span_axis = |axis: AbsoluteAxis| {
+            subgridded.get_abs(axis).then(|| {
+                let lines = area.get_abs(axis);
+                let mut line_names = parent.resolver.span_line_names(axis, lines);
+                if reversed.get_abs(axis) {
+                    line_names.reverse();
+                }
+                SpanAxis { lines, reversed: reversed.get_abs(axis), line_names }
+            })
+        };
+        let span = SubgridSpan {
+            node,
+            axes: Size { width: span_axis(AbsoluteAxis::Horizontal), height: span_axis(AbsoluteAxis::Vertical) },
+        };
+        let descendants = subgrid_items(tree, &span, area, parent);
+        items.extend(descendants);
+        spans.push(span);
+    }
+    spans
+}
+
+/// The items of the subgrid `span`, whose grid area in its parent is `area`, that size the tracks of the parent, in
+/// the lines of the parent: its own items, the items of its own subgrids, and a hypothetical empty item in each edge
+/// track without items.
+fn subgrid_items<Tree: LayoutGridContainer>(
+    tree: &Tree,
+    span: &SubgridSpan<Tree::CustomIdent>,
+    area: Size<Line<OriginZeroLine>>,
+    parent: &SubgridParent<'_, Tree::CustomIdent>,
+) -> Vec<GridItem> {
+    let calc = |value: *const (), basis: f32| tree.calc(value, basis);
+    let style = tree.get_grid_container_style(span.node);
+    let subgridded = style.grid_subgridded_axes();
+
+    // The explicit grid: the span on a subgridded axis, the template on another
+    let explicit = |axis: AbsoluteAxis| match span.axis(axis) {
+        Some(span_axis) => (0, span_axis.lines.span()),
+        None => compute_explicit_grid_size_in_axis(
+            &style,
+            None,
+            AutoRepeatStrategy::MinRepetitionsThatDoOverflow,
+            calc,
+            axis,
+        ),
+    };
+    let (column_repetitions, column_count) = explicit(AbsoluteAxis::Horizontal);
+    let (row_repetitions, row_count) = explicit(AbsoluteAxis::Vertical);
+    let mut resolver = NamedLineResolver::new(&style, column_repetitions, row_repetitions);
+    for axis in [AbsoluteAxis::Horizontal, AbsoluteAxis::Vertical] {
+        if let Some(span_axis) = span.axis(axis) {
+            resolver.inherit_line_names(axis, &span_axis.line_names);
+        }
+    }
+    let column_count =
+        if subgridded.width { column_count } else { column_count.max(resolver.area_column_count()) };
+    let row_count = if subgridded.height { row_count } else { row_count.max(resolver.area_row_count()) };
+    resolver.set_explicit_column_count(column_count);
+    resolver.set_explicit_row_count(row_count);
+
+    // Place the items of the subgrid in its own lines (CSS Grid 1 §8.5)
+    let in_flow_children = || {
+        tree.child_ids(span.node)
+            .enumerate()
+            .map(|(index, child)| (index, child, tree.get_grid_child_style(child)))
+            .filter(|(_, _, style)| {
+                style.box_generation_mode() != BoxGenerationMode::None && style.position() != Position::Absolute
+            })
+    };
+    let (column_estimate, row_estimate) = compute_grid_size_estimate(
+        column_count,
+        row_count,
+        style.direction(),
+        in_flow_children().map(|(_, _, style)| style),
+    );
+    let mut occupancy = CellOccupancyMatrix::with_track_counts(column_estimate, row_estimate);
+    let mut local = Vec::new();
+    place_grid_items(
+        &mut occupancy,
+        &mut local,
+        in_flow_children,
+        style.direction(),
+        style.grid_auto_flow(),
+        style.align_items().unwrap_or(AlignItems::STRETCH),
+        style.justify_items().unwrap_or(AlignItems::STRETCH),
+        &resolver,
+    );
+    clamp_subgridded_axes(&mut occupancy, &mut local, subgridded);
+
+    // The used gaps of the subgrid: its own, or the gaps of the parent where they are `normal`
+    let gap = Size {
+        width: subgrid_gap(&style, AbsoluteAxis::Horizontal, parent.edge_basis, calc).unwrap_or(parent.gap.width),
+        height: subgrid_gap(&style, AbsoluteAxis::Vertical, parent.edge_basis, calc).unwrap_or(parent.gap.height),
+    };
+    let edges = subgrid_edges(&style, parent.edge_basis, calc);
+    drop(style);
+    collect_subgrid_items(tree, &mut local, &SubgridParent { resolver: &resolver, gap, edge_basis: parent.edge_basis });
+
+    // A hypothetical empty item in each edge track of a subgridded axis that no item sizes
+    let mut edge_items = Vec::new();
+    for axis in [AbsoluteAxis::Horizontal, AbsoluteAxis::Vertical] {
+        let count = span.axis(axis).map_or(0, |span_axis| span_axis.lines.span());
+        let edge_tracks = match count {
+            0 => [None, None],
+            1 => [Some(0), None],
+            _ => [Some(0), Some(count - 1)],
+        };
+        for track in edge_tracks.into_iter().flatten().filter(|&track| !track_has_item(&local, axis, track)) {
+            edge_items.push(edge_item::<Tree::CustomIdent>(span.node, axis, track));
+        }
+    }
+    local.extend(edge_items);
+
+    // Move each item into the lines of the parent, with the extra margins of the edges and gaps of the subgrid
+    for item in &mut local {
+        for axis in [AbsoluteAxis::Horizontal, AbsoluteAxis::Vertical] {
+            match span.axis(axis) {
+                Some(span_axis) => {
+                    let count = span_axis.lines.span() as i16;
+                    let local_lines = axis_lines(item, axis);
+                    let (start, end) = if span_axis.reversed {
+                        (count - local_lines.end.0, count - local_lines.start.0)
+                    } else {
+                        (local_lines.start.0, local_lines.end.0)
+                    };
+                    set_axis_lines(
+                        item,
+                        axis,
+                        Line { start: span_axis.lines.start + start as u16, end: span_axis.lines.start + end as u16 },
+                    );
+                    let mut margin = rect_axis(item.subgrid_margin, axis);
+                    if span_axis.reversed {
+                        margin = Line { start: margin.end, end: margin.start };
+                    }
+                    let edge = rect_axis(edges, axis);
+                    let gutter_delta = (gap.get_abs(axis) - parent.gap.get_abs(axis)) / 2.0;
+                    margin.start += if start == 0 { edge.start } else { gutter_delta };
+                    margin.end += if end == count { edge.end } else { gutter_delta };
+                    set_rect_axis(&mut item.subgrid_margin, axis, margin);
+                }
+                None => {
+                    // The tracks of the axis belong to the subgrid: the item has an estimate of its grid area there
+                    set_axis_lines(item, axis, area.get_abs(axis));
+                    set_rect_axis(&mut item.subgrid_margin, axis, rect_axis(edges, axis));
+                    match axis {
+                        AbsoluteAxis::Horizontal => item.sizes_tracks.width = false,
+                        AbsoluteAxis::Vertical => item.sizes_tracks.height = false,
+                    }
+                }
+            }
+        }
+        if item.origin == GridItemOrigin::Child {
+            item.origin = GridItemOrigin::SubgridDescendant;
+        }
+    }
+    local.retain(|item| item.sizes_tracks.width || item.sizes_tracks.height);
+    local
+}
+
+/// A hypothetical empty item of the subgrid `node` in the track `track` of `axis`, which sizes no other axis
+fn edge_item<S: CheapCloneStr>(node: NodeId, axis: AbsoluteAxis, track: u16) -> GridItem {
+    let first = Line { start: OriginZeroLine(0), end: OriginZeroLine(1) };
+    let mut item = GridItem::new_with_placement_style_and_order(
+        node,
+        first,
+        first,
+        &crate::style::Style::<S>::DEFAULT,
+        AlignItems::START,
+        AlignItems::START,
+        0,
+    );
+    let track = OriginZeroLine(track as i16);
+    set_axis_lines(&mut item, axis, Line { start: track, end: track + 1 });
+    item.origin = GridItemOrigin::SubgridEdge;
+    item.sizes_tracks = Size { width: axis == AbsoluteAxis::Horizontal, height: axis == AbsoluteAxis::Vertical };
+    item
+}
+
+/// Shows if an item of `items` sizes the track `track` of `axis`
+fn track_has_item(items: &[GridItem], axis: AbsoluteAxis, track: u16) -> bool {
+    let track = track as i16;
+    items.iter().any(|item| {
+        let lines = axis_lines(item, axis);
+        item.sizes_tracks.get_abs(axis) && lines.start.0 <= track && lines.end.0 > track
+    })
+}
+
+/// Puts the items of `items` that size the tracks of `axis` first, and returns how many there are
+pub(super) fn sizing_items(items: &mut [GridItem], axis: AbstractAxis) -> usize {
+    items.sort_by_key(|item| !item.sizes_tracks(axis));
+    items.iter().take_while(|item| item.sizes_tracks(axis)).count()
+}
+
+/// The parent tracks of one subgridded axis
+fn axis_tracks<S: CheapCloneStr>(
+    span: &SpanAxis<S>,
+    tracks: Option<(&[GridTrack], TrackCounts)>,
+    aligned: bool,
+) -> SubgridAxisTracks<S> {
+    let Some((tracks, counts)) = tracks else {
+        return SubgridAxisTracks { line_names: span.line_names.clone(), sizes: None, gutters: Vec::new() };
+    };
+    let first = span.lines.start.into_track_vec_index(counts);
+    let last = span.lines.end.into_track_vec_index(counts);
+    // The spanned tracks and the gutters between them
+    let spanned = &tracks[first + 1..last];
+    let mut sizes: Vec<f32> = spanned.iter().step_by(2).map(|track| track.base_size).collect();
+    let mut gutters: Vec<f32> = (1..spanned.len())
+        .step_by(2)
+        .map(|index| {
+            if aligned {
+                let (before, after) = (&spanned[index - 1], &spanned[index + 1]);
+                after.offset - (before.offset + before.base_size)
+            } else {
+                spanned[index].base_size
+            }
+        })
+        .collect();
+    if span.reversed {
+        sizes.reverse();
+        gutters.reverse();
+    }
+    SubgridAxisTracks { line_names: span.line_names.clone(), sizes: Some(sizes), gutters }
+}
+
+/// Gives each subgrid of `spans` the parent tracks of its span (CSS Grid 2 §9): their line names, and their sizes and
+/// gutters once `columns` or `rows` are sized. The gutters of `aligned` tracks include the space that content
+/// alignment puts there.
+pub(super) fn hand_over_tracks<Tree: LayoutGridContainer>(
+    tree: &mut Tree,
+    spans: &[SubgridSpan<Tree::CustomIdent>],
+    columns: Option<(&[GridTrack], TrackCounts)>,
+    rows: Option<(&[GridTrack], TrackCounts)>,
+    aligned: bool,
+) {
+    for span in spans {
+        let tracks = SubgridTracks {
+            columns: span.axes.width.as_ref().map(|axis| axis_tracks(axis, columns, aligned)),
+            rows: span.axes.height.as_ref().map(|axis| axis_tracks(axis, rows, aligned)),
+        };
+        tree.set_subgrid_tracks(span.node, tracks);
+    }
+}
+
+/// Replaces `tracks`, the tracks of a subgridded axis, with the used tracks of the subgrid from the parent tracks
+/// `inherited` (see [`SubgridAxisTracks::used_tracks`]).
+pub(super) fn inherit_tracks<S: CheapCloneStr>(
+    tracks: &mut GridTrackVec<GridTrack>,
+    inherited: &SubgridAxisTracks<S>,
+    edges: Line<f32>,
+    gap: impl FnOnce(f32) -> Option<f32>,
+) {
+    let Some(used) = inherited.used_tracks(edges, gap) else {
+        return;
+    };
+    let outer_gutter = || {
+        let mut gutter = GridTrack::gutter(LengthPercentage::length(0.0));
+        gutter.collapse();
+        gutter
+    };
+    tracks.clear();
+    tracks.push(outer_gutter());
+    for (index, &size) in used.sizes.iter().enumerate() {
+        tracks.push(GridTrack::new(MinTrackSizingFunction::length(size), MaxTrackSizingFunction::length(size)));
+        if let Some(&gutter) = used.gutters.get(index) {
+            tracks.push(GridTrack::gutter(LengthPercentage::length(gutter)));
+        }
+    }
+    tracks.push(outer_gutter());
+}

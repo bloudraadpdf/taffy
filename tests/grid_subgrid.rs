@@ -1,0 +1,193 @@
+#![cfg(all(feature = "grid", feature = "detailed_layout_info"))]
+
+use taffy::prelude::*;
+use taffy::tree::DetailedLayoutInfo;
+use taffy::{SubgridAxisTracks, SubgridTracks};
+
+/// The used sizes of the columns of the grid `node`
+fn column_sizes(tree: &TaffyTree<()>, node: NodeId) -> Vec<f32> {
+    let DetailedLayoutInfo::Grid(info) = tree.detailed_layout_info(node) else {
+        panic!("a grid keeps its detailed layout information");
+    };
+    info.columns.sizes.clone()
+}
+
+/// A leaf of `width` in the columns `column`
+fn item(width: f32, column: Line<GridPlacement>) -> Style {
+    Style { size: Size { width: length(width), height: length(10.0) }, grid_column: column, ..Default::default() }
+}
+
+/// A subgrid of the columns 1 to 3 of its parent
+fn column_subgrid(style: Style) -> Style {
+    Style {
+        display: Display::Grid,
+        grid_column: Line { start: line(1), end: span(2) },
+        grid_subgridded_axes: Size { width: true, height: false },
+        ..style
+    }
+}
+
+/// A grid of two automatic columns and one fixed column with the subgrid `subgrid` and its items `items`
+fn lay_out(subgrid: Style, items: &[Style], gap: f32) -> (TaffyTree<()>, NodeId, NodeId, Vec<NodeId>) {
+    let mut tree = TaffyTree::<()>::new();
+    tree.disable_rounding();
+    let items = items.iter().map(|style| tree.new_leaf(style.clone()).unwrap()).collect::<Vec<_>>();
+    let subgrid = tree.new_with_children(column_subgrid(subgrid), &items).unwrap();
+    let root = tree
+        .new_with_children(
+            Style {
+                display: Display::Grid,
+                grid_template_columns: vec![auto(), auto(), length(5.0)],
+                gap: Size { width: length(gap), height: zero() },
+                ..Default::default()
+            },
+            &[subgrid],
+        )
+        .unwrap();
+    tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
+    (tree, root, subgrid, items)
+}
+
+#[test]
+fn the_items_of_a_subgrid_size_the_tracks_of_its_parent() {
+    let (tree, root, subgrid, items) = lay_out(
+        Style::default(),
+        &[item(20.0, Line { start: line(1), end: auto() }), item(70.0, Line { start: line(2), end: auto() })],
+        0.0,
+    );
+
+    assert_eq!(column_sizes(&tree, root), [20.0, 70.0, 5.0]);
+    assert_eq!(column_sizes(&tree, subgrid), [20.0, 70.0]);
+    assert_eq!(tree.layout(items[1]).unwrap().location.x, 20.0);
+    assert_eq!(
+        tree.subgrid_tracks(subgrid).and_then(|tracks| tracks.columns.clone()),
+        Some(SubgridAxisTracks { line_names: vec![vec![]; 3], sizes: Some(vec![20.0, 70.0]), gutters: vec![0.0] })
+    );
+}
+
+#[test]
+fn the_edges_of_a_subgrid_are_extra_margins_of_its_edge_items() {
+    let (tree, root, subgrid, items) = lay_out(
+        Style { padding: Rect { left: length(10.0), right: zero(), top: zero(), bottom: zero() }, ..Default::default() },
+        &[item(20.0, Line { start: line(1), end: auto() }), item(70.0, Line { start: line(2), end: auto() })],
+        0.0,
+    );
+
+    assert_eq!(column_sizes(&tree, root), [30.0, 70.0, 5.0]);
+    assert_eq!(column_sizes(&tree, subgrid), [20.0, 70.0]);
+    assert_eq!(tree.layout(items[1]).unwrap().location.x, 30.0);
+}
+
+#[test]
+fn half_the_gap_difference_is_an_extra_margin_at_each_inner_gutter() {
+    let (tree, root, subgrid, items) = lay_out(
+        Style { gap: Size { width: length(20.0), height: zero() }, ..Default::default() },
+        &[item(20.0, Line { start: line(1), end: auto() }), item(70.0, Line { start: line(2), end: auto() })],
+        10.0,
+    );
+
+    assert_eq!(column_sizes(&tree, root), [25.0, 75.0, 5.0]);
+    assert_eq!(column_sizes(&tree, subgrid), [20.0, 70.0]);
+    assert_eq!(tree.layout(items[1]).unwrap().location.x, 40.0);
+}
+
+#[test]
+fn a_normal_gap_keeps_the_parent_gutters() {
+    let (tree, root, subgrid, items) = lay_out(
+        Style {
+            gap: Size { width: length(20.0), height: zero() },
+            grid_normal_gap: Size { width: true, height: false },
+            ..Default::default()
+        },
+        &[item(20.0, Line { start: line(1), end: auto() }), item(70.0, Line { start: line(2), end: auto() })],
+        10.0,
+    );
+
+    assert_eq!(column_sizes(&tree, root), [20.0, 70.0, 5.0]);
+    assert_eq!(column_sizes(&tree, subgrid), [20.0, 70.0]);
+    assert_eq!(tree.layout(items[1]).unwrap().location.x, 30.0);
+}
+
+#[test]
+fn an_empty_subgrid_gives_its_edges_to_its_edge_tracks() {
+    let (tree, root, _, _) = lay_out(
+        Style {
+            padding: Rect { left: length(15.0), right: length(25.0), top: zero(), bottom: zero() },
+            ..Default::default()
+        },
+        &[],
+        0.0,
+    );
+
+    assert_eq!(column_sizes(&tree, root), [15.0, 25.0, 5.0]);
+}
+
+#[test]
+fn a_reversed_subgrid_maps_its_first_line_to_the_last_parent_line() {
+    let (tree, root, subgrid, items) = lay_out(
+        Style { grid_subgrid_reversed_axes: Size { width: true, height: false }, ..Default::default() },
+        &[item(20.0, Line { start: line(1), end: auto() }), item(70.0, Line { start: line(2), end: auto() })],
+        0.0,
+    );
+
+    assert_eq!(column_sizes(&tree, root), [70.0, 20.0, 5.0]);
+    assert_eq!(column_sizes(&tree, subgrid), [20.0, 70.0]);
+    assert_eq!(tree.layout(items[1]).unwrap().location.x, 20.0);
+}
+
+#[test]
+fn a_subgrid_item_finds_a_line_name_of_the_parent() {
+    let mut tree = TaffyTree::<()>::new();
+    tree.disable_rounding();
+    let named =
+        tree.new_leaf(item(10.0, Line { start: GridPlacement::NamedLine("middle".into(), 0), end: auto() })).unwrap();
+    let subgrid = tree.new_with_children(column_subgrid(Style::default()), &[named]).unwrap();
+    let root = tree
+        .new_with_children(
+            Style {
+                display: Display::Grid,
+                grid_template_columns: vec![length(30.0), length(40.0)],
+                grid_template_column_names: vec![vec![], vec!["middle".into()], vec![]],
+                ..Default::default()
+            },
+            &[subgrid],
+        )
+        .unwrap();
+    tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
+
+    assert_eq!(tree.layout(named).unwrap().location.x, 30.0);
+}
+
+#[test]
+fn a_subgrid_without_its_parent_takes_the_tracks_that_it_is_given() {
+    let mut tree = TaffyTree::<()>::new();
+    tree.disable_rounding();
+    let second = tree.new_leaf(item(10.0, Line { start: line(2), end: auto() })).unwrap();
+    let subgrid = tree
+        .new_with_children(
+            column_subgrid(Style {
+                padding: Rect { left: length(5.0), right: zero(), top: zero(), bottom: zero() },
+                grid_normal_gap: Size { width: true, height: false },
+                ..Default::default()
+            }),
+            &[second],
+        )
+        .unwrap();
+    tree.set_subgrid_tracks(
+        subgrid,
+        SubgridTracks {
+            columns: Some(SubgridAxisTracks {
+                line_names: vec![vec![]; 3],
+                sizes: Some(vec![40.0, 60.0]),
+                gutters: vec![10.0],
+            }),
+            rows: None,
+        },
+    )
+    .unwrap();
+    tree.compute_layout(subgrid, Size { width: AvailableSpace::Definite(110.0), height: AvailableSpace::MaxContent })
+        .unwrap();
+
+    assert_eq!(column_sizes(&tree, subgrid), [35.0, 60.0]);
+    assert_eq!(tree.layout(second).unwrap().location.x, 50.0);
+}

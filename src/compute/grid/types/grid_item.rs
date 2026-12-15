@@ -58,6 +58,18 @@ fn inline_percentage_basis(
     grid_area_size.get_abs(inline_axis).or_else(|| (inline_axis == contribution_axis.as_abs_naive()).then_some(0.0))
 }
 
+/// Where a grid item comes from
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::compute::grid) enum GridItemOrigin {
+    /// A child of the grid
+    Child,
+    /// An item of a subgrid of the grid, which sizes the tracks of the grid in the subgridded axes (CSS Grid 2 §9)
+    SubgridDescendant,
+    /// A hypothetical empty item in an edge track of a subgrid without items, which carries the edges of the subgrid
+    /// into the sizes of the tracks of the grid (CSS Grid 2 §9)
+    SubgridEdge,
+}
+
 /// Represents a single grid item
 #[derive(Debug)]
 pub(in super::super) struct GridItem {
@@ -98,7 +110,13 @@ pub(in super::super) struct GridItem {
     pub border: Rect<LengthPercentage>,
     /// The item's margin style
     pub margin: Rect<LengthPercentageAuto>,
-    /// Extra margins inherited from subgrid gap differences.
+    /// Where the item comes from
+    pub origin: GridItemOrigin,
+    /// The axes whose tracks the item sizes (`width`: the columns, `height`: the rows). A subgrid sizes no track of
+    /// a subgridded axis: its items do (CSS Grid 2 §9).
+    pub sizes_tracks: Size<bool>,
+    /// The extra margins that the subgrids between the grid and the item add at their edges and their inner gutters
+    /// (CSS Grid 2 §9)
     pub subgrid_margin: Rect<f32>,
     /// The item's align_self property, or the parent's align_items property is not set
     pub align_self: AlignSelf,
@@ -168,7 +186,9 @@ impl GridItem {
             padding: style.padding(),
             border: style.border(),
             margin: style.margin(),
-            subgrid_margin: style.grid_subgrid_margin(),
+            origin: GridItemOrigin::Child,
+            sizes_tracks: Size { width: true, height: true },
+            subgrid_margin: Rect::ZERO,
             align_self: style.align_self().unwrap_or(parent_align_items),
             justify_self: style.justify_self().unwrap_or(parent_justify_items),
             baseline: None,
@@ -218,6 +238,11 @@ impl GridItem {
             AbstractAxis::Block => self.row.span(),
             AbstractAxis::Inline => self.column.span(),
         }
+    }
+
+    /// Shows if the item sizes the tracks of `axis`
+    pub fn sizes_tracks(&self, axis: AbstractAxis) -> bool {
+        self.sizes_tracks.get(axis)
     }
 
     /// Returns the pre-computed value indicating whether the grid item crosses a flexible track in
@@ -500,6 +525,9 @@ impl GridItem {
         available_space: Size<Option<f32>>,
         contribution: IntrinsicContribution,
     ) -> f32 {
+        if self.origin == GridItemOrigin::SubgridEdge {
+            return 0.0;
+        }
         let known_dimensions = self.known_dimensions(tree, grid_area_size, item_inline_axis, axis, contribution);
         let indefinite_available_space = match contribution {
             IntrinsicContribution::MinContent => AvailableSpace::MinContent,

@@ -6,7 +6,8 @@ use crate::{
 };
 use core::{borrow::Borrow, cmp::Ordering, fmt::Debug};
 
-use super::GridLine;
+use super::{GridLine, OriginZeroLine};
+use crate::geometry::AbsoluteAxis;
 // use alloc::fmt::format;
 use crate::sys::{format, single_value_vec, Map, Vec};
 
@@ -376,6 +377,71 @@ impl<S: CheapCloneStr> NamedLineResolver<S> {
         };
 
         GridLine::from(line.clamp(i16::MIN as i64, i16::MAX as i64) as i16)
+    }
+
+    /// Adds `names`, the names of the lines of `axis` that a subgrid takes from its parent grid, from its first line
+    /// (CSS Grid 2 §9)
+    pub(crate) fn inherit_line_names(&mut self, axis: AbsoluteAxis, names: &[Vec<S>]) {
+        let line_map = match axis {
+            AbsoluteAxis::Horizontal => &mut self.column_lines,
+            AbsoluteAxis::Vertical => &mut self.row_lines,
+        };
+        for (line, set) in (1..).zip(names) {
+            for name in set {
+                upsert_line_name_map(line_map, name.clone(), line);
+            }
+        }
+        for lines in line_map.values_mut() {
+            lines.sort_unstable();
+            lines.dedup();
+        }
+    }
+
+    /// The names of each line of `axis` from the start to the end of `lines` (origin-zero lines of the explicit grid).
+    /// A named area that crosses an edge of the span names that edge with its `-start` or `-end` name (CSS Grid 2 §9).
+    pub(crate) fn span_line_names(&self, axis: AbsoluteAxis, lines: Line<OriginZeroLine>) -> Vec<Vec<S>> {
+        let line_map = match axis {
+            AbsoluteAxis::Horizontal => &self.column_lines,
+            AbsoluteAxis::Vertical => &self.row_lines,
+        };
+        let first = i32::from(lines.start.0) + 1;
+        let last = i32::from(lines.end.0) + 1;
+        let mut names: Vec<Vec<S>> = (first..=last).map(|_| Vec::new()).collect();
+        let mut add = |line: i32, name: S| {
+            if let Some(set) = usize::try_from(line - first).ok().and_then(|index| names.get_mut(index)) {
+                if !set.contains(&name) {
+                    set.push(name);
+                }
+            }
+        };
+        for (name, name_lines) in line_map.iter() {
+            for &line in name_lines {
+                add(line as i32, name.0.clone());
+            }
+            let Some(area) = name.0.as_ref().strip_suffix("-start") else {
+                continue;
+            };
+            let end_name = format!("{area}-end");
+            let Some(end_lines) = line_map.get(end_name.as_str()) else {
+                continue;
+            };
+            for &start in name_lines {
+                let Some(&end) = end_lines.iter().find(|&&end| end > start) else {
+                    continue;
+                };
+                let (start, end) = (start as i32, end as i32);
+                if start < first && end > first {
+                    add(first, name.0.clone());
+                }
+                if end > last && start < last {
+                    add(last, S::from(end_name.as_str()));
+                }
+            }
+        }
+        for set in &mut names {
+            set.sort_by(|a, b| a.as_ref().cmp(b.as_ref()));
+        }
+        names
     }
 
     /// Get the number of columns defined by the grid areas

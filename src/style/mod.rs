@@ -644,13 +644,18 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
     /// Physical axis that carries each grid area's logical inline size
     #[cfg(feature = "grid")]
     pub grid_item_inline_axis: GridItemInlineAxis,
-    /// Virtual margins contributed by the edges of a subgrid.
-    #[cfg(feature = "grid")]
-    pub grid_subgrid_margin: Rect<f32>,
     /// The axes in which the grid is a subgrid (`width`: its columns, `height`: its rows). A subgridded axis has no
     /// implicit tracks (CSS Grid 2 §9).
     #[cfg(feature = "grid")]
     pub grid_subgridded_axes: Size<bool>,
+    /// The subgridded axes whose lines run against the lines of the parent grid, as with an opposite direction or
+    /// writing mode (CSS Grid 2 §9)
+    #[cfg(feature = "grid")]
+    pub grid_subgrid_reversed_axes: Size<bool>,
+    /// The axes whose gap is `normal`: zero in a grid, and the gutters of the parent grid in a subgridded axis
+    /// (CSS Box Alignment 3 §8.1, CSS Grid 2 §9)
+    #[cfg(feature = "grid")]
+    pub grid_normal_gap: Size<bool>,
 
     // Grid container named properties
     /// Defines the rectangular grid areas
@@ -764,9 +769,11 @@ impl<S: CheapCloneStr> Style<S> {
         #[cfg(feature = "grid")]
         grid_item_inline_axis: GridItemInlineAxis::Horizontal,
         #[cfg(feature = "grid")]
-        grid_subgrid_margin: Rect::ZERO,
-        #[cfg(feature = "grid")]
         grid_subgridded_axes: Size { width: false, height: false },
+        #[cfg(feature = "grid")]
+        grid_subgrid_reversed_axes: Size { width: false, height: false },
+        #[cfg(feature = "grid")]
+        grid_normal_gap: Size { width: false, height: false },
         #[cfg(feature = "grid")]
         intrinsic_preferred_size: Size { width: false, height: false },
         #[cfg(feature = "grid")]
@@ -1204,6 +1211,14 @@ impl<S: CheapCloneStr> GridContainerStyle for Style<S> {
         self.grid_subgridded_axes
     }
     #[inline(always)]
+    fn grid_subgrid_reversed_axes(&self) -> Size<bool> {
+        self.grid_subgrid_reversed_axes
+    }
+    #[inline(always)]
+    fn grid_normal_gap(&self) -> Size<bool> {
+        self.grid_normal_gap
+    }
+    #[inline(always)]
     fn gap(&self) -> Size<LengthPercentage> {
         self.gap
     }
@@ -1338,6 +1353,14 @@ impl<T: GridContainerStyle> GridContainerStyle for &'_ T {
         (*self).grid_subgridded_axes()
     }
     #[inline(always)]
+    fn grid_subgrid_reversed_axes(&self) -> Size<bool> {
+        (*self).grid_subgrid_reversed_axes()
+    }
+    #[inline(always)]
+    fn grid_normal_gap(&self) -> Size<bool> {
+        (*self).grid_normal_gap()
+    }
+    #[inline(always)]
     fn gap(&self) -> Size<LengthPercentage> {
         (*self).gap()
     }
@@ -1361,10 +1384,6 @@ impl<T: GridContainerStyle> GridContainerStyle for &'_ T {
 
 #[cfg(feature = "grid")]
 impl<S: CheapCloneStr> GridItemStyle for Style<S> {
-    #[inline(always)]
-    fn grid_subgrid_margin(&self) -> Rect<f32> {
-        self.grid_subgrid_margin
-    }
     #[inline(always)]
     fn intrinsic_preferred_size(&self) -> Size<bool> {
         self.intrinsic_preferred_size
@@ -1391,10 +1410,6 @@ impl<S: CheapCloneStr> GridItemStyle for Style<S> {
 
 #[cfg(feature = "grid")]
 impl<T: GridItemStyle> GridItemStyle for &'_ T {
-    #[inline(always)]
-    fn grid_subgrid_margin(&self) -> Rect<f32> {
-        (*self).grid_subgrid_margin()
-    }
     #[inline(always)]
     fn intrinsic_preferred_size(&self) -> Size<bool> {
         (*self).intrinsic_preferred_size()
@@ -1511,9 +1526,11 @@ mod tests {
             #[cfg(feature = "grid")]
             grid_item_inline_axis: Default::default(),
             #[cfg(feature = "grid")]
-            grid_subgrid_margin: Rect::ZERO,
-            #[cfg(feature = "grid")]
             grid_subgridded_axes: Size { width: false, height: false },
+            #[cfg(feature = "grid")]
+            grid_subgrid_reversed_axes: Size { width: false, height: false },
+            #[cfg(feature = "grid")]
+            grid_normal_gap: Size { width: false, height: false },
             #[cfg(feature = "grid")]
             intrinsic_preferred_size: Size { width: false, height: false },
             #[cfg(feature = "grid")]

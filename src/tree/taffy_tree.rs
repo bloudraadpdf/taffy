@@ -36,6 +36,8 @@ use crate::{compute::compute_grid_layout, LayoutGridContainer};
 
 #[cfg(all(feature = "detailed_layout_info", feature = "grid"))]
 use crate::compute::grid::DetailedGridInfo;
+#[cfg(feature = "grid")]
+use crate::compute::grid::SubgridTracks;
 #[cfg(feature = "detailed_layout_info")]
 use crate::tree::layout::DetailedLayoutInfo;
 
@@ -115,6 +117,10 @@ struct NodeData {
     /// The cached results of the layout computation
     pub(crate) cache: Cache,
 
+    /// The tracks that the parent grid gave this subgrid in its subgridded axes (CSS Grid 2 §9)
+    #[cfg(feature = "grid")]
+    pub(crate) subgrid_tracks: Option<Box<SubgridTracks<DefaultCheapStr>>>,
+
     /// The computation result from layout algorithm
     #[cfg(feature = "detailed_layout_info")]
     pub(crate) detailed_layout_info: DetailedLayoutInfo,
@@ -130,8 +136,19 @@ impl NodeData {
             unrounded_layout: Layout::new(),
             final_layout: Layout::new(),
             has_context: false,
+            #[cfg(feature = "grid")]
+            subgrid_tracks: None,
             #[cfg(feature = "detailed_layout_info")]
             detailed_layout_info: DetailedLayoutInfo::None,
+        }
+    }
+
+    /// Gives this subgrid the tracks of its parent grid, and discards its cached layouts when they change
+    #[cfg(feature = "grid")]
+    fn set_subgrid_tracks(&mut self, tracks: SubgridTracks<DefaultCheapStr>) {
+        if self.subgrid_tracks.as_deref() != Some(&tracks) {
+            self.subgrid_tracks = Some(Box::new(tracks));
+            self.cache.clear();
         }
     }
 
@@ -536,6 +553,16 @@ where
     }
 
     #[inline(always)]
+    fn get_subgrid_tracks(&self, node_id: NodeId) -> Option<SubgridTracks<DefaultCheapStr>> {
+        self.taffy.nodes[node_id.into()].subgrid_tracks.as_deref().cloned()
+    }
+
+    #[inline(always)]
+    fn set_subgrid_tracks(&mut self, node_id: NodeId, tracks: SubgridTracks<DefaultCheapStr>) {
+        self.taffy.nodes[node_id.into()].set_subgrid_tracks(tracks);
+    }
+
+    #[inline(always)]
     #[cfg(feature = "detailed_layout_info")]
     fn set_detailed_grid_info(&mut self, node_id: NodeId, detailed_grid_info: DetailedGridInfo) {
         self.taffy.nodes[node_id.into()].detailed_layout_info = DetailedLayoutInfo::Grid(Box::new(detailed_grid_info));
@@ -893,6 +920,22 @@ impl<NodeContext> TaffyTree<NodeContext> {
     #[inline]
     pub fn detailed_layout_info(&self, node_id: NodeId) -> &DetailedLayoutInfo {
         &self.nodes[node_id.into()].detailed_layout_info
+    }
+
+    /// The tracks that the parent grid of the subgrid `node` gave it in its subgridded axes in the last layout
+    /// (CSS Grid 2 §9)
+    #[cfg(feature = "grid")]
+    #[inline]
+    pub fn subgrid_tracks(&self, node: NodeId) -> Option<&SubgridTracks<DefaultCheapStr>> {
+        self.nodes[node.into()].subgrid_tracks.as_deref()
+    }
+
+    /// Gives the subgrid `node` the tracks of its parent grid in its subgridded axes (CSS Grid 2 §9), for a subgrid
+    /// whose parent grid is not in this tree
+    #[cfg(feature = "grid")]
+    pub fn set_subgrid_tracks(&mut self, node: NodeId, tracks: SubgridTracks<DefaultCheapStr>) -> TaffyResult<()> {
+        self.nodes[node.into()].set_subgrid_tracks(tracks);
+        self.mark_dirty(node)
     }
 
     /// Marks the layout of this node and its ancestors as outdated

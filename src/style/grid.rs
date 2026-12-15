@@ -268,6 +268,20 @@ pub trait GridContainerStyle: CoreStyle {
         Style::<Self::CustomIdent>::DEFAULT.grid_subgridded_axes
     }
 
+    /// The subgridded axes whose lines run against the lines of the parent grid, as with an opposite direction or
+    /// writing mode (CSS Grid 2 §9)
+    #[inline(always)]
+    fn grid_subgrid_reversed_axes(&self) -> Size<bool> {
+        Style::<Self::CustomIdent>::DEFAULT.grid_subgrid_reversed_axes
+    }
+
+    /// The axes whose gap is `normal`: zero in a grid, and the gutters of the parent grid in a subgridded axis
+    /// (CSS Box Alignment 3 §8.1, CSS Grid 2 §9)
+    #[inline(always)]
+    fn grid_normal_gap(&self) -> Size<bool> {
+        Style::<Self::CustomIdent>::DEFAULT.grid_normal_gap
+    }
+
     /// How large should the gaps between items in a grid or flex container be?
     #[inline(always)]
     fn gap(&self) -> Size<LengthPercentage> {
@@ -318,12 +332,6 @@ pub trait GridContainerStyle: CoreStyle {
 
 /// The set of styles required for a CSS Grid item (child of a CSS Grid container)
 pub trait GridItemStyle: CoreStyle {
-    /// Additional margins supplied by an embedding subgrid implementation.
-    /// These affect alignment and stretch while preserving the parent grid area
-    /// as the percentage basis and leaving authored/automatic margins distinct.
-    fn grid_subgrid_margin(&self) -> crate::geometry::Rect<f32> {
-        crate::geometry::Rect::ZERO
-    }
     /// The axes in which the preferred size of the item is an intrinsic size keyword (`min-content`, `max-content`
     /// or `fit-content`). Such a size is measured from the content as `auto` is, but it is not `auto`: the item does
     /// not stretch in that axis (CSS Box Alignment 3 §6.1).
