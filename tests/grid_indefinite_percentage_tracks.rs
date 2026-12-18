@@ -53,4 +53,41 @@ mod tests {
         tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
         assert_eq!(tree.layout(root).unwrap().size.width, 40.0);
     }
+
+    /// The lengths of a `calc()` gap of a grid whose content box is not definite keep their value; only its percentage
+    /// resolves against zero (CSS Box Alignment 3 §8.3): two items of 20px and a gap of `calc(20px + 5%)` make a
+    /// grid of 60px, and the gap then resolves against that width.
+    #[test]
+    #[cfg(feature = "calc")]
+    fn the_lengths_of_an_indefinite_calc_gap_keep_their_value() {
+        #[repr(align(8))]
+        struct Calc;
+        static GAP: Calc = Calc;
+        let mut tree = TaffyTree::<()>::new();
+        let item = |tree: &mut TaffyTree<()>| {
+            tree.new_leaf(Style { size: Size { width: length(20.0), height: length(10.0) }, ..Default::default() })
+                .unwrap()
+        };
+        let items = [item(&mut tree), item(&mut tree)];
+        let root = tree
+            .new_with_children(
+                Style {
+                    display: Display::Grid,
+                    grid_template_columns: vec![auto(), auto()],
+                    gap: Size { width: LengthPercentage::calc(std::ptr::from_ref(&GAP).cast()), height: zero() },
+                    ..Default::default()
+                },
+                &items,
+            )
+            .unwrap();
+        tree.compute_layout_with_measure_and_calc(
+            root,
+            Size::MAX_CONTENT,
+            |_, _, _, _| Size::ZERO,
+            |_, basis| 20.0 + 0.05 * basis,
+        )
+        .unwrap();
+        assert_eq!(tree.layout(root).unwrap().size.width, 60.0);
+        assert_eq!(tree.layout(items[1]).unwrap().location.x, 43.0);
+    }
 }
