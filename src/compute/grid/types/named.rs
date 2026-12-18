@@ -575,9 +575,10 @@ mod tests {
             resolved_start_line(&resolver, GridPlacement::NamedLine(DefaultCheapStr::from("missing"), i16::MAX)),
             i16::MAX
         );
+        // A negative index counts the implicit lines before the explicit grid (CSS Grid 2 §8.3): past the limit
         assert_eq!(
             resolved_start_line(&resolver, GridPlacement::NamedLine(DefaultCheapStr::from("missing"), i16::MIN)),
-            22_767
+            i16::MIN
         );
     }
 

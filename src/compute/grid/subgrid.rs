@@ -70,8 +70,9 @@ impl<S: CheapCloneStr> SubgridAxisTracks<S> {
         let gap = gap(extent - edges.start - edges.end);
         let half_difference = |index: usize| gap.map_or(0.0, |gap| (parent_gutter(index) - gap) / 2.0);
 
-        // The start and the end of each track, from the start of the grid area of the subgrid. A track that its edges
-        // or gutters overlap ends at its start: it has no size, and the gutters keep their positions.
+        // The start and the end of each track, from the start of the grid area of the subgrid. The edge lines are the
+        // content edges of the subgrid, the other lines are the lines of the parent (CSS Grid 2 §9): a track that the
+        // edges of the subgrid or its gutters overlap ends before it starts, and every line keeps its position.
         let mut parent_start = 0.0;
         let areas: Vec<Line<f32>> = sizes
             .iter()
@@ -81,7 +82,7 @@ impl<S: CheapCloneStr> SubgridAxisTracks<S> {
                 let start = if index == 0 { edges.start } else { parent_start - half_difference(index - 1) };
                 let end = if index == last { extent - edges.end } else { parent_end + half_difference(index) };
                 parent_start = parent_end + parent_gutter(index);
-                Line { start, end: end.max(start) }
+                Line { start, end }
             })
             .collect();
         Some(SubgridUsedTracks {

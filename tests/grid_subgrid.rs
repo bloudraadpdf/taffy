@@ -65,6 +65,31 @@ fn the_items_of_a_subgrid_size_the_tracks_of_its_parent() {
     );
 }
 
+/// The last line of a subgrid is its content end (CSS Grid 2 §9). Its end padding covers its last parent track and more:
+/// that track ends before it starts, and the line between the two tracks stays on the parent line. WPT
+/// `css-grid/subgrid/abs-pos-002`.
+#[test]
+fn the_last_line_of_a_subgrid_is_its_content_end_when_its_edges_cover_the_last_track() {
+    let mut tree = TaffyTree::<()>::new();
+    tree.disable_rounding();
+    let padding = Rect { left: length(10.0), right: length(30.0), top: zero(), bottom: zero() };
+    let subgrid = tree.new_leaf(column_subgrid(Style { padding, ..Default::default() })).unwrap();
+    let root = tree
+        .new_with_children(
+            Style {
+                display: Display::Grid,
+                grid_template_columns: vec![length(20.0), length(20.0)],
+                ..Default::default()
+            },
+            &[subgrid],
+        )
+        .unwrap();
+    tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
+
+    // The content box runs from 10px to 10px: the last track runs back from the parent line at 20px to it
+    assert_eq!(column_sizes(&tree, subgrid), [10.0, -10.0]);
+}
+
 #[test]
 fn the_edges_of_a_subgrid_are_extra_margins_of_its_edge_items() {
     let (tree, root, subgrid, items) = lay_out(
