@@ -66,12 +66,27 @@ pub(crate) struct NamedLineResolver<S: CheapCloneStr> {
     explicit_row_count: u16,
 }
 
-/// Keeps the names of the lines of an explicit grid of `track_count` tracks in `map`
-fn keep_explicit_lines<S: CheapCloneStr>(map: &mut Map<StrHasher<S>, Vec<u32>>, track_count: u16) {
+/// Keeps the names of the lines of an explicit grid of `track_count` tracks in `map`, then names the lines of the
+/// edges of `areas`, `edges` giving the edges of an area in the axis of `map`
+fn name_explicit_lines<S: CheapCloneStr>(
+    map: &mut Map<StrHasher<S>, Vec<u32>>,
+    track_count: u16,
+    areas: &Map<StrHasher<S>, GridTemplateArea<S>>,
+    edges: impl Fn(&GridTemplateArea<S>) -> (u16, u16),
+) {
     map.retain(|_, lines| {
         lines.retain(|line| *line <= u32::from(track_count) + 1);
         !lines.is_empty()
     });
+    for area in areas.values() {
+        let (start, end) = edges(area);
+        upsert_line_name_map(map, S::from(format!("{}-start", area.name.as_ref())), u32::from(start));
+        upsert_line_name_map(map, S::from(format!("{}-end", area.name.as_ref())), u32::from(end));
+    }
+    for lines in map.values_mut() {
+        lines.sort_unstable();
+        lines.dedup();
+    }
 }
 
 /// Utility function to create or update an entry in a line name map
@@ -140,15 +155,6 @@ impl<S: CheapCloneStr> NamedLineResolver<S> {
             for area in area_iter.into_iter() {
                 // TODO: Investigate eliminating clones
                 areas.insert(StrHasher(area.name.clone()), area.clone());
-
-                let col_start_name = S::from(format!("{}-start", area.name.as_ref()));
-                upsert_line_name_map(&mut column_lines, col_start_name, area.column_start as u32);
-                let col_end_name = S::from(format!("{}-end", area.name.as_ref()));
-                upsert_line_name_map(&mut column_lines, col_end_name, area.column_end as u32);
-                let row_start_name = S::from(format!("{}-start", area.name.as_ref()));
-                upsert_line_name_map(&mut row_lines, row_start_name, area.row_start as u32);
-                let row_end_name = S::from(format!("{}-end", area.name.as_ref()));
-                upsert_line_name_map(&mut row_lines, row_end_name, area.row_end as u32);
             }
         }
 
@@ -482,17 +488,18 @@ impl<S: CheapCloneStr> NamedLineResolver<S> {
         self.area_row_count
     }
 
-    /// Set the number of columns in the explicit grid. The names of lines past its last line are ignored: a line name
-    /// list of a subgrid can name more lines than its span holds (CSS Grid 2 §9).
+    /// Set the number of columns in the explicit grid. The names that the line name list gives lines past its last
+    /// line are ignored: the list of a subgrid can name more lines than its span holds (CSS Grid 2 §9). The named
+    /// areas name the lines of their edges, past it too: placement clamps those lines to the grid of a subgrid.
     pub(crate) fn set_explicit_column_count(&mut self, count: u16) {
         self.explicit_column_count = count;
-        keep_explicit_lines(&mut self.column_lines, count);
+        name_explicit_lines(&mut self.column_lines, count, &self.areas, |area| (area.column_start, area.column_end));
     }
 
-    /// Set the number of rows in the explicit grid. The names of lines past its last line are ignored (CSS Grid 2 §9).
+    /// Set the number of rows in the explicit grid, with the names of its lines (`set_explicit_column_count`).
     pub(crate) fn set_explicit_row_count(&mut self, count: u16) {
         self.explicit_row_count = count;
-        keep_explicit_lines(&mut self.row_lines, count);
+        name_explicit_lines(&mut self.row_lines, count, &self.areas, |area| (area.row_start, area.row_end));
     }
 }
 
