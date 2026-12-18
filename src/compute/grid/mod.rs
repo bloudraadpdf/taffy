@@ -17,13 +17,13 @@ use explicit_grid::{compute_explicit_grid_size_in_axis, initialize_grid_tracks};
 pub use explicit_grid::{auto_repetition_count, AutoRepeatStrategy, AutoRepetitionTracks};
 pub use subgrid::{SubgridAxisTracks, SubgridTracks, SubgridUsedTracks};
 use implicit_grid::compute_grid_size_estimate;
-use placement::{clamp_subgridded_axes, place_grid_items};
+use placement::place_grid_items;
 use track_sizing::{
     determine_if_item_crosses_flexible_or_intrinsic_tracks, resolve_item_track_indexes, track_sizing_algorithm,
 };
 use types::{
-    BaselineGroup, CellOccupancyMatrix, GridItem, GridItemOrigin, GridTrack, IntrinsicContribution, NamedLineResolver,
-    TrackCounts,
+    subgrid_line_name_repetitions, BaselineGroup, CellOccupancyMatrix, GridItem, GridItemOrigin, GridTrack,
+    IntrinsicContribution, NamedLineResolver, TrackCounts,
 };
 use util::sum_f64;
 
@@ -236,7 +236,16 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     };
 
     // type CustomIdent<'a> = <<Tree as LayoutPartialTree>::CoreContainerStyle<'_> as CoreStyle>::CustomIdent;
-    let mut name_resolver = NamedLineResolver::new(&style, col_auto_repetition_count, row_auto_repetition_count);
+    // A subgridded axis repeats the `repeat(auto-fill, ...)` of its line name list over its span (CSS Grid 2 §9)
+    let name_repetitions = |axis, repetitions| match inherited.get_abs(axis) {
+        Some(tracks) => subgrid_line_name_repetitions(&style, axis, tracks.track_count()),
+        None => repetitions,
+    };
+    let mut name_resolver = NamedLineResolver::new(
+        &style,
+        name_repetitions(AbsoluteAxis::Horizontal, col_auto_repetition_count),
+        name_repetitions(AbsoluteAxis::Vertical, row_auto_repetition_count),
+    );
     for (axis, tracks) in [(AbsoluteAxis::Horizontal, inherited.width), (AbsoluteAxis::Vertical, inherited.height)] {
         if let Some(tracks) = tracks {
             name_resolver.inherit_line_names(axis, &tracks.line_names);
@@ -286,8 +295,8 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
         align_items.unwrap_or(AlignItems::STRETCH),
         justify_items.unwrap_or(AlignItems::STRETCH),
         &name_resolver,
+        subgridded,
     );
-    clamp_subgridded_axes(&mut cell_occupancy_matrix, &mut items, subgridded);
 
     // The items of each subgrid among the items size the tracks of its subgridded axes (CSS Grid 2 §9)
     let subgrid_spans = subgrid::collect_subgrid_items(

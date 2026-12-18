@@ -93,6 +93,7 @@ pub(super) fn place_grid_items<'a, S, ChildIter>(
     align_items: AlignItems,
     justify_items: AlignItems,
     named_line_resolver: &NamedLineResolver<<S as CoreStyle>::CustomIdent>,
+    subgridded: Size<bool>,
 ) where
     S: GridItemStyle + 'a,
     ChildIter: Iterator<Item = (usize, NodeId, S)>,
@@ -100,20 +101,30 @@ pub(super) fn place_grid_items<'a, S, ChildIter>(
     let primary_axis = grid_auto_flow.primary_axis();
     let secondary_axis = primary_axis.other_axis();
     let explicit_col_count = cell_occupancy_matrix.track_counts(AbsoluteAxis::Horizontal).explicit;
+    let explicit_row_count = cell_occupancy_matrix.track_counts(AbsoluteAxis::Vertical).explicit;
+    // A subgridded axis has no implicit tracks: its items are placed in its explicit grid (CSS Grid 2 §9)
+    let column_bound = explicit_bound(subgridded.width, explicit_col_count);
+    let row_bound = explicit_bound(subgridded.height, explicit_row_count);
+    if let Some((columns, rows)) = bounded_track_counts(cell_occupancy_matrix, column_bound, row_bound) {
+        *cell_occupancy_matrix = CellOccupancyMatrix::with_track_counts(columns, rows);
+    }
 
-    let map_child_style_to_origin_zero_placement = {
-        let explicit_row_count = cell_occupancy_matrix.track_counts(AbsoluteAxis::Vertical).explicit;
-        move |(index, node, style): (usize, NodeId, S)| -> (_, _, _, S) {
-            let origin_zero_placement = InBothAbsAxis {
-                horizontal: named_line_resolver
+    let map_child_style_to_origin_zero_placement = move |(index, node, style): (usize, NodeId, S)| -> (_, _, _, S) {
+        let origin_zero_placement = InBothAbsAxis {
+            horizontal: placement_within(
+                named_line_resolver
                     .resolve_column_names(&style.grid_column())
                     .map(|placement| placement.into_origin_zero_placement(explicit_col_count)),
-                vertical: named_line_resolver
+                column_bound,
+            ),
+            vertical: placement_within(
+                named_line_resolver
                     .resolve_row_names(&style.grid_row())
                     .map(|placement| placement.into_origin_zero_placement(explicit_row_count)),
-            };
-            (index, node, origin_zero_placement, style)
-        }
+                row_bound,
+            ),
+        };
+        (index, node, origin_zero_placement, style)
     };
 
     // 1. Place children with definite positions
@@ -268,49 +279,73 @@ pub(super) fn place_grid_items<'a, S, ChildIter>(
                 (false, true) => (primary_span.start, secondary_span.start),
             };
         });
+
+    // The auto-placed items past the explicit grid of a subgridded axis are in its hypothetical implicit tracks
+    clamp_to_bounds(cell_occupancy_matrix, items, column_bound, row_bound);
 }
 
-/// Clamps the grid area of each item to the explicit grid on each subgridded axis of `subgridded`, and drops the
-/// implicit tracks of those axes. A subgrid has no implicit tracks in a subgridded axis: its items are placed with
-/// hypothetical implicit lines, then each area is clamped as in an overly large grid (CSS Grid 2 §9). An area that
-/// extends past an edge of the explicit grid ends at that edge. An area wholly outside it spans the one track at
-/// that edge.
-pub(super) fn clamp_subgridded_axes(
+/// The count of tracks that bounds the placement in an axis: the explicit tracks of a subgridded axis, which has no
+/// implicit tracks (CSS Grid 2 §9). An axis without explicit tracks takes the tracks of its items.
+fn explicit_bound(subgridded: bool, explicit: u16) -> Option<u16> {
+    (subgridded && explicit > 0).then_some(explicit)
+}
+
+/// The track counts of the grid of `cell_occupancy_matrix` without the implicit tracks of the axes with a bound
+/// (`explicit_bound`), where it has any.
+fn bounded_track_counts(
+    cell_occupancy_matrix: &CellOccupancyMatrix,
+    columns: Option<u16>,
+    rows: Option<u16>,
+) -> Option<(TrackCounts, TrackCounts)> {
+    let bounded = |axis, bound: Option<u16>| {
+        let counts = *cell_occupancy_matrix.track_counts(axis);
+        bound.map_or(counts, |explicit| TrackCounts::from_raw(0, explicit, 0))
+    };
+    let counts = (bounded(AbsoluteAxis::Horizontal, columns), bounded(AbsoluteAxis::Vertical, rows));
+    let current = (
+        *cell_occupancy_matrix.track_counts(AbsoluteAxis::Horizontal),
+        *cell_occupancy_matrix.track_counts(AbsoluteAxis::Vertical),
+    );
+    (counts != current).then_some(counts)
+}
+
+/// The placement of an item in an axis of `bound` tracks (`explicit_bound`). The lines of a definite placement resolve
+/// with hypothetical implicit lines, then its area is clamped to the explicit grid as in an overly large grid, before
+/// the auto-placement uses it. A span is at most the count of tracks (CSS Grid 2 §9).
+fn placement_within(placement: Line<OriginZeroGridPlacement>, bound: Option<u16>) -> Line<OriginZeroGridPlacement> {
+    use OriginZeroGridPlacement as GP;
+    let Some(explicit) = bound else {
+        return placement;
+    };
+    if placement.is_definite() {
+        let area = clamp_span_to_limited_grid(placement.resolve_definite_grid_lines(), 0, explicit as i16);
+        Line { start: GP::Line(area.start), end: GP::Line(area.end) }
+    } else {
+        Line { start: GP::Span(placement.indefinite_span().min(explicit)), end: GP::Auto }
+    }
+}
+
+/// Clamps the grid area of each item to the explicit grid of each axis with a bound (`explicit_bound`), and drops the
+/// implicit tracks of those axes. The auto-placement places an item past the explicit grid of such an axis in its
+/// hypothetical implicit tracks: its area ends at the edge of the explicit grid, or spans the one track at that edge
+/// when it is wholly outside, as in an overly large grid (CSS Grid 2 §9).
+fn clamp_to_bounds(
     cell_occupancy_matrix: &mut CellOccupancyMatrix,
     items: &mut [GridItem],
-    subgridded: Size<bool>,
+    columns: Option<u16>,
+    rows: Option<u16>,
 ) {
-    let bounded = |counts: TrackCounts, subgridded: bool| {
-        if subgridded && counts.explicit > 0 {
-            TrackCounts::from_raw(0, counts.explicit, 0)
-        } else {
-            counts
-        }
-    };
-    let columns = *cell_occupancy_matrix.track_counts(AbsoluteAxis::Horizontal);
-    let rows = *cell_occupancy_matrix.track_counts(AbsoluteAxis::Vertical);
-    let (bounded_columns, bounded_rows) = (bounded(columns, subgridded.width), bounded(rows, subgridded.height));
-    if bounded_columns == columns && bounded_rows == rows {
+    let Some((column_counts, row_counts)) = bounded_track_counts(cell_occupancy_matrix, columns, rows) else {
         return;
-    }
-    let clamp = |line: Line<OriginZeroLine>, explicit: u16| {
-        let last = explicit as i16;
-        if line.end.0 <= 0 {
-            Line { start: OriginZeroLine(0), end: OriginZeroLine(1) }
-        } else if line.start.0 >= last {
-            Line { start: OriginZeroLine(last - 1), end: OriginZeroLine(last) }
-        } else {
-            Line { start: OriginZeroLine(line.start.0.max(0)), end: OriginZeroLine(line.end.0.min(last)) }
-        }
     };
-    let mut clamped = CellOccupancyMatrix::with_track_counts(bounded_columns, bounded_rows);
+    let clamp = |line, bound: Option<u16>| match bound {
+        Some(explicit) => clamp_span_to_limited_grid(line, 0, explicit as i16),
+        None => line,
+    };
+    let mut clamped = CellOccupancyMatrix::with_track_counts(column_counts, row_counts);
     for item in items {
-        if bounded_columns != columns {
-            item.column = clamp(item.column, columns.explicit);
-        }
-        if bounded_rows != rows {
-            item.row = clamp(item.row, rows.explicit);
-        }
+        item.column = clamp(item.column, columns);
+        item.row = clamp(item.row, rows);
         clamped.mark_area_as(AbsoluteAxis::Horizontal, item.column, item.row, CellOccupancyState::DefinitelyPlaced);
     }
     *cell_occupancy_matrix = clamped;
@@ -670,6 +705,7 @@ mod tests {
                 AlignSelf::START,
                 // TODO: actually test named line resolution
                 &name_resolver,
+                Size { width: false, height: false },
             );
 
             // Assert that each item has been placed in the right location
@@ -909,6 +945,7 @@ mod tests {
                 AlignSelf::START,
                 AlignSelf::START,
                 &name_resolver,
+                Size { width: false, height: false },
             );
             assert_eq!(items[0].column, Line { start: OriginZeroLine(18_999), end: OriginZeroLine(19_000) });
         }

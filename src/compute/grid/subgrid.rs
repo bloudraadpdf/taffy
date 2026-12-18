@@ -7,8 +7,11 @@
 //! to the subgrid.
 use super::explicit_grid::{compute_explicit_grid_size_in_axis, initialize_grid_tracks, AutoRepeatStrategy};
 use super::implicit_grid::compute_grid_size_estimate;
-use super::placement::{clamp_subgridded_axes, place_grid_items};
-use super::types::{CellOccupancyMatrix, GridItem, GridItemOrigin, GridTrack, NamedLineResolver, TrackCounts};
+use super::placement::place_grid_items;
+use super::types::{
+    subgrid_line_name_repetitions, CellOccupancyMatrix, GridItem, GridItemOrigin, GridTrack, NamedLineResolver,
+    TrackCounts,
+};
 use super::OriginZeroLine;
 use crate::geometry::{AbsoluteAxis, AbstractAxis, Line, Rect, Size};
 use crate::style::{AlignItems, LengthPercentage, MaxTrackSizingFunction, MinTrackSizingFunction, Position};
@@ -265,7 +268,16 @@ fn subgrid_items<Tree: LayoutGridContainer>(
     };
     let (column_repetitions, column_count) = explicit(AbsoluteAxis::Horizontal);
     let (row_repetitions, row_count) = explicit(AbsoluteAxis::Vertical);
-    let mut resolver = NamedLineResolver::new(&style, column_repetitions, row_repetitions);
+    // A subgridded axis repeats the `repeat(auto-fill, ...)` of its line name list over its span (CSS Grid 2 §9)
+    let name_repetitions = |axis, repetitions| match span.axis(axis) {
+        Some(span_axis) => subgrid_line_name_repetitions(&style, axis, span_axis.lines.span()),
+        None => repetitions,
+    };
+    let mut resolver = NamedLineResolver::new(
+        &style,
+        name_repetitions(AbsoluteAxis::Horizontal, column_repetitions),
+        name_repetitions(AbsoluteAxis::Vertical, row_repetitions),
+    );
     for axis in [AbsoluteAxis::Horizontal, AbsoluteAxis::Vertical] {
         if let Some(span_axis) = span.axis(axis) {
             resolver.inherit_line_names(axis, &span_axis.line_names);
@@ -303,8 +315,8 @@ fn subgrid_items<Tree: LayoutGridContainer>(
         style.align_items().unwrap_or(AlignItems::STRETCH),
         style.justify_items().unwrap_or(AlignItems::STRETCH),
         &resolver,
+        subgridded,
     );
-    clamp_subgridded_axes(&mut occupancy, &mut local, subgridded);
 
     // The used gaps of the subgrid: its own, or the gaps of the parent where they are `normal`
     let gap = Size {

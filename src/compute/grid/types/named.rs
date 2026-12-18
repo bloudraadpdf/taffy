@@ -2,7 +2,7 @@
 
 use crate::{
     CheapCloneStr, GenericGridTemplateComponent, GenericRepetition as _, GridAreaAxis, GridAreaEnd, GridContainerStyle,
-    GridPlacement, GridTemplateArea, Line, NonNamedGridPlacement, RepetitionCount,
+    GridPlacement, GridTemplateArea, Line, NonNamedGridPlacement, RepetitionCount, SubgridLineNameRepeat,
 };
 use core::{borrow::Borrow, cmp::Ordering, fmt::Debug};
 
@@ -71,8 +71,49 @@ fn upsert_line_name_map<S: CheapCloneStr>(map: &mut Map<StrHasher<S>, Vec<u32>>,
     map.entry(StrHasher(key)).and_modify(|lines| lines.push(value)).or_insert_with(|| single_value_vec(value));
 }
 
+/// Names the lines of the `repetitions` copies of the name sets of `repeat`, from the line after its first `insert_at`
+/// other name sets, and returns the number of those lines
+fn add_line_name_repeat<S: CheapCloneStr>(
+    map: &mut Map<StrHasher<S>, Vec<u32>>,
+    repeat: Option<&SubgridLineNameRepeat<S>>,
+    repetitions: u16,
+) -> u32 {
+    let Some(repeat) = repeat else {
+        return 0;
+    };
+    let sets = (0..repetitions).flat_map(|_| repeat.names.iter());
+    let mut count = 0;
+    for (line, names) in (repeat.insert_at as u32 + 1..).zip(sets) {
+        for name in names {
+            upsert_line_name_map(map, name.clone(), line);
+        }
+        count += 1;
+    }
+    count
+}
+
+/// The number of copies of the `repeat(auto-fill, ...)` of the line name list of the subgridded `axis` of `style` in a
+/// span of `track_count` tracks: as many as fit in the lines that the other line name sets leave (CSS Grid 2 §9)
+pub(crate) fn subgrid_line_name_repetitions(
+    style: &impl GridContainerStyle,
+    axis: AbsoluteAxis,
+    track_count: u16,
+) -> u16 {
+    let Some(repeat) = style.grid_subgrid_line_name_repeats().get_abs(axis).filter(|repeat| !repeat.names.is_empty())
+    else {
+        return 0;
+    };
+    let other_sets = match axis {
+        AbsoluteAxis::Horizontal => style.grid_template_column_names().map_or(0, |names| names.len()),
+        AbsoluteAxis::Vertical => style.grid_template_row_names().map_or(0, |names| names.len()),
+    };
+    let free_lines = (usize::from(track_count) + 1).saturating_sub(other_sets);
+    u16::try_from(free_lines / repeat.names.len()).unwrap_or(u16::MAX)
+}
+
 impl<S: CheapCloneStr> NamedLineResolver<S> {
-    /// Create and initialise a new `NamedLineResolver`
+    /// Create and initialise a new `NamedLineResolver`. The repetitions of an axis are those of the automatic
+    /// `repeat()` of its tracks, or on a subgridded axis, of the `repeat(auto-fill, ...)` of its line name list.
     pub(crate) fn new(
         style: &impl GridContainerStyle<CustomIdent = S>,
         column_auto_repetitions: u16,
@@ -105,10 +146,15 @@ impl<S: CheapCloneStr> NamedLineResolver<S> {
 
         // ---
 
+        let column_repeat = style.grid_subgrid_line_name_repeats().width;
+        let column_repeat_lines = add_line_name_repeat(&mut column_lines, column_repeat, column_auto_repetitions);
         let mut current_line = 0;
         if let Some(mut column_tracks) = style.grid_template_columns() {
             if let Some(column_line_names_iter) = style.grid_template_column_names() {
-                for line_names in column_line_names_iter {
+                for (index, line_names) in column_line_names_iter.enumerate() {
+                    if column_repeat.is_some_and(|repeat| repeat.insert_at == index) {
+                        current_line += column_repeat_lines;
+                    }
                     current_line += 1;
                     for line_name in line_names.into_iter() {
                         column_lines
@@ -147,10 +193,15 @@ impl<S: CheapCloneStr> NamedLineResolver<S> {
             lines.dedup();
         }
 
+        let row_repeat = style.grid_subgrid_line_name_repeats().height;
+        let row_repeat_lines = add_line_name_repeat(&mut row_lines, row_repeat, row_auto_repetitions);
         let mut current_line = 0;
         if let Some(mut row_tracks) = style.grid_template_rows() {
             if let Some(row_line_names_iter) = style.grid_template_row_names() {
-                for line_names in row_line_names_iter {
+                for (index, line_names) in row_line_names_iter.enumerate() {
+                    if row_repeat.is_some_and(|repeat| repeat.insert_at == index) {
+                        current_line += row_repeat_lines;
+                    }
                     current_line += 1;
                     for line_name in line_names.into_iter() {
                         row_lines
@@ -494,6 +545,7 @@ impl<S: CheapCloneStr> Debug for NamedLineResolver<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geometry::Size;
     use crate::style::GenericGridPlacement;
     use crate::sys::DefaultCheapStr;
     use crate::GridTemplateAreas;
@@ -553,6 +605,38 @@ mod tests {
         assert_eq!(start(2), 2);
         // The third line named `b` is the implicit line before line 1: line -6, with line -1 the last line
         assert_eq!(start(3), -6);
+    }
+
+    #[test]
+    fn the_line_name_repeat_of_a_subgrid_fills_the_lines_that_its_other_names_leave() {
+        let names = |names: &[&str]| -> Vec<DefaultCheapStr> { names.iter().map(|&name| name.into()).collect() };
+        let style = Style::<DefaultCheapStr> {
+            grid_subgridded_axes: Size { width: true, height: false },
+            grid_template_column_names: vec![names(&["a"]), names(&["z"])],
+            grid_subgrid_line_name_repeats: Size {
+                width: Some(SubgridLineNameRepeat { names: vec![names(&["x"]), names(&["y"])], insert_at: 1 }),
+                height: None,
+            },
+            ..Style::DEFAULT
+        };
+        // A span of 5 tracks has 6 lines: `a` and `z` leave 4, which hold 2 copies of `[x] [y]`
+        let repetitions = subgrid_line_name_repetitions(&style, AbsoluteAxis::Horizontal, 5);
+        let mut resolver = NamedLineResolver::new(&style, repetitions, 0);
+        resolver.set_explicit_column_count(5);
+        let line = |name: &str, nth| {
+            let resolved = resolver.resolve_column_names(&Line {
+                start: GridPlacement::NamedLine(DefaultCheapStr::from(name), nth),
+                end: GridPlacement::Auto,
+            });
+            match resolved.start {
+                GenericGridPlacement::Line(line) => line.as_i16(),
+                _ => panic!("expected a resolved line"),
+            }
+        };
+
+        assert_eq!(repetitions, 2);
+        let lines = [line("a", 1), line("x", 1), line("y", 1), line("x", 2), line("y", 2), line("z", 1)];
+        assert_eq!(lines, [1, 2, 3, 4, 5, 6]);
     }
 
     #[test]

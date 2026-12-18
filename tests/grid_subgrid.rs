@@ -2,7 +2,7 @@
 
 use taffy::prelude::*;
 use taffy::tree::DetailedLayoutInfo;
-use taffy::{SubgridAxisTracks, SubgridTracks};
+use taffy::{SubgridAxisTracks, SubgridLineNameRepeat, SubgridTracks};
 
 /// The used sizes of the columns of the grid `node`
 fn column_sizes(tree: &TaffyTree<()>, node: NodeId) -> Vec<f32> {
@@ -156,6 +156,82 @@ fn a_subgrid_item_finds_a_line_name_of_the_parent() {
     tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
 
     assert_eq!(tree.layout(named).unwrap().location.x, 30.0);
+}
+
+#[test]
+fn a_subgrid_item_finds_a_line_of_the_auto_fill_line_names_of_the_subgrid() {
+    let mut tree = TaffyTree::<()>::new();
+    tree.disable_rounding();
+    let named =
+        tree.new_leaf(item(10.0, Line { start: GridPlacement::NamedLine("x".into(), 2), end: auto() })).unwrap();
+    let subgrid = tree
+        .new_with_children(
+            Style {
+                display: Display::Grid,
+                grid_column: Line { start: line(1), end: span(4) },
+                grid_subgridded_axes: Size { width: true, height: false },
+                grid_template_column_names: vec![vec!["a".into()]],
+                grid_subgrid_line_name_repeats: Size {
+                    width: Some(SubgridLineNameRepeat { names: vec![vec!["x".into()]], insert_at: 1 }),
+                    height: None,
+                },
+                ..Default::default()
+            },
+            &[named],
+        )
+        .unwrap();
+    let root = tree
+        .new_with_children(
+            Style { display: Display::Grid, grid_template_columns: vec![length(10.0); 4], ..Default::default() },
+            &[subgrid],
+        )
+        .unwrap();
+    tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
+
+    // The span has 5 lines: `a` names line 1, and `x` repeats over the other 4, so the second `x` is line 3
+    assert_eq!(tree.layout(named).unwrap().location.x, 20.0);
+}
+
+/// A subgridded axis has no implicit tracks (CSS Grid 2 §9): the placement past its explicit grid is clamped to its last
+/// track before the auto-placement, and an automatic item does not go past that track. WPT
+/// `css-grid/subgrid/placement-implicit-001`.
+#[test]
+fn a_subgrid_clamps_the_placement_past_its_columns_before_it_places_its_automatic_items() {
+    let mut tree = TaffyTree::<()>::new();
+    tree.disable_rounding();
+    let placed = |start| item(10.0, Line { start, end: auto() });
+    let styles = [
+        placed(line(5)),
+        placed(GridPlacement::NamedLine("x".into(), 1)),
+        placed(line(5)),
+        Style { size: Size { width: length(10.0), height: length(8.0) }, ..Default::default() },
+        placed(line(5)),
+    ];
+    let items = styles.iter().map(|style| tree.new_leaf(style.clone()).unwrap()).collect::<Vec<_>>();
+    let subgrid = tree
+        .new_with_children(
+            Style {
+                display: Display::Grid,
+                grid_column: Line { start: line(3), end: span(4) },
+                grid_subgridded_axes: Size { width: true, height: false },
+                grid_auto_rows: vec![length(8.0)],
+                ..Default::default()
+            },
+            &items,
+        )
+        .unwrap();
+    let root = tree
+        .new_with_children(
+            Style { display: Display::Grid, grid_auto_columns: vec![length(15.0)], ..Default::default() },
+            &[subgrid],
+        )
+        .unwrap();
+    tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
+
+    // Each placed item takes the last column in its own row: the automatic item starts row 4 in column 1
+    let locations = items.iter().map(|&node| tree.layout(node).unwrap().location).collect::<Vec<_>>();
+    let expected = [(45.0, 0.0), (45.0, 8.0), (45.0, 16.0), (0.0, 24.0), (45.0, 24.0)];
+    assert_eq!(locations.iter().map(|point| (point.x, point.y)).collect::<Vec<_>>(), expected);
 }
 
 #[test]

@@ -41,7 +41,7 @@ pub use self::grid::{
 #[cfg(feature = "grid")]
 pub(crate) use self::grid::{GridAreaAxis, GridAreaEnd};
 #[cfg(feature = "grid")]
-pub use self::grid::{GridTemplateArea, GridTemplateAreas, NamedGridLine, TemplateLineNames};
+pub use self::grid::{GridTemplateArea, GridTemplateAreas, NamedGridLine, SubgridLineNameRepeat, TemplateLineNames};
 #[cfg(feature = "grid")]
 pub(crate) use self::grid::{NonNamedGridPlacement, OriginZeroGridPlacement};
 
@@ -660,6 +660,9 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
     /// take any start there: each of its items contributes to every parent track of that axis (CSS Grid 3 §3.4.1)
     #[cfg(feature = "grid")]
     pub grid_subgrid_any_start_axes: Size<bool>,
+    /// The `repeat(auto-fill, ...)` of the line name list of each subgridded axis (CSS Grid 2 §9)
+    #[cfg(feature = "grid")]
+    pub grid_subgrid_line_name_repeats: Size<Option<SubgridLineNameRepeat<S>>>,
 
     // Grid container named properties
     /// Defines the rectangular grid areas
@@ -780,6 +783,8 @@ impl<S: CheapCloneStr> Style<S> {
         grid_normal_gap: Size { width: false, height: false },
         #[cfg(feature = "grid")]
         grid_subgrid_any_start_axes: Size { width: false, height: false },
+        #[cfg(feature = "grid")]
+        grid_subgrid_line_name_repeats: Size { width: None, height: None },
         #[cfg(feature = "grid")]
         intrinsic_preferred_size: Size { width: false, height: false },
         #[cfg(feature = "grid")]
@@ -1229,6 +1234,11 @@ impl<S: CheapCloneStr> GridContainerStyle for Style<S> {
         self.grid_subgrid_any_start_axes
     }
     #[inline(always)]
+    fn grid_subgrid_line_name_repeats(&self) -> Size<Option<&SubgridLineNameRepeat<S>>> {
+        let repeats = &self.grid_subgrid_line_name_repeats;
+        Size { width: repeats.width.as_ref(), height: repeats.height.as_ref() }
+    }
+    #[inline(always)]
     fn gap(&self) -> Size<LengthPercentage> {
         self.gap
     }
@@ -1373,6 +1383,10 @@ impl<T: GridContainerStyle> GridContainerStyle for &'_ T {
     #[inline(always)]
     fn grid_subgrid_any_start_axes(&self) -> Size<bool> {
         (*self).grid_subgrid_any_start_axes()
+    }
+    #[inline(always)]
+    fn grid_subgrid_line_name_repeats(&self) -> Size<Option<&SubgridLineNameRepeat<Self::CustomIdent>>> {
+        (*self).grid_subgrid_line_name_repeats()
     }
     #[inline(always)]
     fn gap(&self) -> Size<LengthPercentage> {
@@ -1547,6 +1561,8 @@ mod tests {
             grid_normal_gap: Size { width: false, height: false },
             #[cfg(feature = "grid")]
             grid_subgrid_any_start_axes: Size { width: false, height: false },
+            #[cfg(feature = "grid")]
+            grid_subgrid_line_name_repeats: Size { width: None, height: None },
             #[cfg(feature = "grid")]
             intrinsic_preferred_size: Size { width: false, height: false },
             #[cfg(feature = "grid")]

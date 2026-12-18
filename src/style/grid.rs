@@ -53,6 +53,17 @@ pub struct GridTemplateAreas<CustomIdent: CheapCloneStr> {
     pub column_count: u16,
 }
 
+/// The `repeat(auto-fill, <line-names>+)` of the `<line-name-list>` of a subgridded axis (CSS Grid 2 §9): it repeats
+/// as often as its name sets fit in the lines of the span that the other name sets leave.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct SubgridLineNameRepeat<CustomIdent: CheapCloneStr> {
+    /// The line name sets that repeat
+    pub names: crate::util::sys::GridTrackVec<crate::util::sys::GridTrackVec<CustomIdent>>,
+    /// The number of the other line name sets before the repetitions
+    pub insert_at: usize,
+}
+
 /// Defines a grid area
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
@@ -287,6 +298,12 @@ pub trait GridContainerStyle: CoreStyle {
     #[inline(always)]
     fn grid_subgrid_any_start_axes(&self) -> Size<bool> {
         Style::<Self::CustomIdent>::DEFAULT.grid_subgrid_any_start_axes
+    }
+
+    /// The `repeat(auto-fill, ...)` of the line name list of each subgridded axis (CSS Grid 2 §9)
+    #[inline(always)]
+    fn grid_subgrid_line_name_repeats(&self) -> Size<Option<&SubgridLineNameRepeat<Self::CustomIdent>>> {
+        Size { width: None, height: None }
     }
 
     /// How large should the gaps between items in a grid or flex container be?
