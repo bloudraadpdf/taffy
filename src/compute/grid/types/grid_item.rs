@@ -269,6 +269,16 @@ impl GridItem {
         }
     }
 
+    /// Shows if the size of the item on `axis` depends on the size of a track that its content sizes: a percentage
+    /// size, minimum or maximum in an intrinsic track, or in a flexible track of a grid whose inner size
+    /// `axis_inner_size` on `axis` is indefinite (CSS Grid 2 §10.6)
+    pub fn size_depends_on_content_sized_track(&self, axis: AbstractAxis, axis_inner_size: Option<f32>) -> bool {
+        let percentage =
+            [self.size, self.min_size, self.max_size].iter().any(|size| size.get(axis).into_raw().uses_percentage());
+        percentage
+            && (self.crosses_intrinsic_track(axis) || self.crosses_flexible_track(axis) && axis_inner_size.is_none())
+    }
+
     /// Shows if the item sizes the tracks of `axis`
     pub fn sizes_tracks(&self, axis: AbstractAxis) -> bool {
         self.sizes_tracks.get(axis)

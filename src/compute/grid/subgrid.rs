@@ -182,6 +182,14 @@ fn set_rect_axis(rect: &mut Rect<f32>, axis: AbsoluteAxis, value: Line<f32>) {
     }
 }
 
+/// The standalone area of `item` on `axis`
+fn standalone_area_mut(item: &mut GridItem, axis: AbsoluteAxis) -> &mut Option<StandaloneArea> {
+    match axis {
+        AbsoluteAxis::Horizontal => &mut item.standalone_area.width,
+        AbsoluteAxis::Vertical => &mut item.standalone_area.height,
+    }
+}
+
 /// The margin, border, padding and scrollbar gutter of the subgrid `style` at each edge: the space between the edges
 /// of its grid area and its content box (CSS Grid 2 §9)
 pub(super) fn subgrid_edges(
@@ -370,6 +378,25 @@ fn subgrid_items<Tree: LayoutGridContainer>(
             height: occupancy.track_counts(AbsoluteAxis::Vertical).implicit_lines(),
         },
     };
+    // An item that could take any start of a subgridded axis, such as an item with an automatic position in a grid
+    // lanes subgrid, contributes at each start of the span (CSS Grid 3 §3.4). A subgrid of that axis carries its own
+    // items there instead (below).
+    for axis in [AbsoluteAxis::Horizontal, AbsoluteAxis::Vertical] {
+        let Some(span_axis) = span.axis(axis) else {
+            continue;
+        };
+        let lines = Line { start: OriginZeroLine(0), end: OriginZeroLine(span_axis.lines.span() as i16) };
+        local = local
+            .into_iter()
+            .flat_map(|item| {
+                let style = tree.get_grid_container_style(item.node);
+                let any_start =
+                    style.grid_subgrid_any_start_axes().get_abs(axis) && !style.grid_subgridded_axes().get_abs(axis);
+                let lines = if any_start { lines } else { axis_lines(&item, axis) };
+                at_every_start(item, axis, lines)
+            })
+            .collect();
+    }
     let (_, mut nested_columns) = collect_subgrid_items(tree, &mut local, &own);
 
     // Moves an item on `axis` into the lines of the parent, with the extra margins of the edges and gaps of the subgrid
@@ -394,9 +421,18 @@ fn subgrid_items<Tree: LayoutGridContainer>(
                 }
                 let edge = rect_axis(edges, axis);
                 let gutter_delta = (gap.get_abs(axis) - parent.gap.get_abs(axis)) / 2.0;
-                margin.start += if start == 0 { edge.start } else { gutter_delta };
-                margin.end += if end == count { edge.end } else { gutter_delta };
+                let added = Line {
+                    start: if start == 0 { edge.start } else { gutter_delta },
+                    end: if end == count { edge.end } else { gutter_delta },
+                };
+                margin.start += added.start;
+                margin.end += added.end;
                 set_rect_axis(&mut item.subgrid_margin, axis, margin);
+                // The margins of a subgrid on an axis that it shares hold the area of a standalone subgrid inside it
+                // as well (see `StandaloneArea::enclosing`)
+                if let Some(area) = standalone_area_mut(item, axis) {
+                    area.outermost_mut().enclosing += added.start + added.end;
+                }
             }
             None => {
                 // The tracks of the axis belong to the subgrid: the item has its grid area in them. An item that
@@ -415,15 +451,12 @@ fn subgrid_items<Tree: LayoutGridContainer>(
                         range: start + 1..end,
                         size: content_size.get_abs(axis),
                         edges: rect_axis(edges, axis).start + rect_axis(edges, axis).end,
+                        enclosing: 0.0,
                         outer: None,
                         node: span.node,
                         sized: false,
                     });
-                let standalone_area = match axis {
-                    AbsoluteAxis::Horizontal => &mut item.standalone_area.width,
-                    AbsoluteAxis::Vertical => &mut item.standalone_area.height,
-                };
-                match standalone_area {
+                match standalone_area_mut(item, axis) {
                     Some(inner) => {
                         if let Some(own) = own {
                             inner.enclose(own);
@@ -433,7 +466,13 @@ fn subgrid_items<Tree: LayoutGridContainer>(
                 }
                 // The item has an estimate of the grid area of the subgrid in the parent
                 set_axis_lines(item, axis, area.get_abs(axis));
-                set_rect_axis(&mut item.subgrid_margin, axis, rect_axis(edges, axis));
+                // The edges of the subgrid are extra margins of the item there, around those of the subgrids inside it
+                let (margin, edge) = (rect_axis(item.subgrid_margin, axis), rect_axis(edges, axis));
+                set_rect_axis(
+                    &mut item.subgrid_margin,
+                    axis,
+                    Line { start: margin.start + edge.start, end: margin.end + edge.end },
+                );
                 match axis {
                     AbsoluteAxis::Horizontal => item.sizes_tracks.width = false,
                     AbsoluteAxis::Vertical => item.sizes_tracks.height = false,
@@ -459,6 +498,7 @@ fn subgrid_items<Tree: LayoutGridContainer>(
                 range: 1..standalone_tracks.width.len().saturating_sub(1),
                 size: content_size.width,
                 edges: column_edges.start + column_edges.end,
+                enclosing: 0.0,
                 outer: None,
                 node: span.node,
                 sized: false,
@@ -517,20 +557,19 @@ fn subgrid_items<Tree: LayoutGridContainer>(
             continue;
         }
         let lines = parent.lines.get_abs(axis);
-        local = local
-            .into_iter()
-            .flat_map(|item| {
-                let count = axis_lines(&item, axis).span() as i16;
-                (lines.start.0..=lines.end.0 - count).map(move |start| {
-                    let mut copy = item.clone();
-                    let lines = Line { start: OriginZeroLine(start), end: OriginZeroLine(start + count) };
-                    set_axis_lines(&mut copy, axis, lines);
-                    copy
-                })
-            })
-            .collect();
+        local = local.into_iter().flat_map(|item| at_every_start(item, axis, lines)).collect();
     }
     (local, own_columns.into_iter().chain(nested_columns).collect())
+}
+
+/// `item` at each start on `axis` from which its span fits in `lines`
+fn at_every_start(item: GridItem, axis: AbsoluteAxis, lines: Line<OriginZeroLine>) -> impl Iterator<Item = GridItem> {
+    let count = axis_lines(&item, axis).span() as i16;
+    (lines.start.0..=lines.end.0 - count).map(move |start| {
+        let mut copy = item.clone();
+        set_axis_lines(&mut copy, axis, Line { start: OriginZeroLine(start), end: OriginZeroLine(start + count) });
+        copy
+    })
 }
 
 /// The own columns of a subgrid whose columns are standalone, with the items of the subgrid that size them (CSS Grid 2
@@ -638,6 +677,10 @@ pub(in crate::compute::grid) struct StandaloneArea {
     size: Option<f32>,
     /// The sum of the margins, borders, paddings and scrollbar gutters of the subgrid on the axis
     edges: f32,
+    /// The extra margins of the subgrids between the subgrid and the grid that holds its area (`outer`, else the parent
+    /// grid), which share the axis with their parents: their edges and the differences of their gaps (CSS Grid 2 §9).
+    /// The grid area of the subgrid there holds them
+    enclosing: f32,
     /// The area of the subgrid in the tracks of a subgrid around it whose axis is standalone too: the subgrid has its
     /// grid area there, not in the parent grid
     outer: Option<Box<StandaloneArea>>,
@@ -656,14 +699,23 @@ impl StandaloneArea {
         }
     }
 
-    /// The grid area of the item, with the edges of the outermost subgrid, when that subgrid has the grid area
-    /// `subgrid_area` in its parent grid (see `span`). `None` when it is not known.
+    /// The outermost of these areas
+    fn outermost_mut(&mut self) -> &mut StandaloneArea {
+        match &mut self.outer {
+            Some(outer) => outer.outermost_mut(),
+            None => self,
+        }
+    }
+
+    /// The grid area of the item, with the edges of the subgrids of these areas and the margins around each, when the
+    /// outermost subgrid has the grid area `subgrid_area` in its parent grid (see `span`): the extra margins of the
+    /// item leave it the extent of its tracks. `None` when it is not known.
     pub(in crate::compute::grid) fn size(
         &self,
         subgrid_area: Option<f32>,
         calc: &impl Fn(*const (), f32) -> f32,
     ) -> Option<f32> {
-        Some(self.span(subgrid_area, calc)? + self.outermost_edges())
+        Some(self.span(subgrid_area, calc)? + self.margins())
     }
 
     /// Gives the tracks of the subgrid `node` among these areas their used sizes `tracks`
@@ -678,17 +730,19 @@ impl StandaloneArea {
     }
 
     /// The content-box size of the subgrid on the axis, when the outermost subgrid has the grid area `subgrid_area` in
-    /// its parent grid: its own size, or its area in the subgrid around it, else `subgrid_area`, less its edges
+    /// its parent grid: its own size, or its area in the subgrid around it, else `subgrid_area`, less its edges and the
+    /// margins around it (`enclosing`)
     fn content(&self, subgrid_area: Option<f32>, calc: &impl Fn(*const (), f32) -> f32) -> Option<f32> {
         let area = match &self.outer {
             Some(outer) => outer.span(subgrid_area, calc),
             None => subgrid_area,
         };
-        self.size.or_else(|| area.map(|area| f32_max(area - self.edges, 0.0)))
+        self.size.or_else(|| area.map(|area| f32_max(area - self.enclosing - self.edges, 0.0)))
     }
 
-    fn outermost_edges(&self) -> f32 {
-        self.outer.as_ref().map_or(self.edges, |outer| outer.outermost_edges())
+    /// The edges of the subgrids of these areas and the margins around each (`enclosing`)
+    fn margins(&self) -> f32 {
+        self.edges + self.enclosing + self.outer.as_ref().map_or(0.0, |outer| outer.margins())
     }
 
     /// The extent of the tracks of the item in the subgrid, when the outermost subgrid has the grid area

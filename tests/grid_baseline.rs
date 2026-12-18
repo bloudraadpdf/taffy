@@ -63,6 +63,17 @@ fn first_baselines_share_a_column() {
 }
 
 #[test]
+fn an_item_sized_by_its_intrinsic_row_keeps_its_fallback_alignment() {
+    let mut cyclic = leaf(10.0, 0.0, Some(AlignSelf::BASELINE), None);
+    cyclic.size.height = percent(1.0);
+    let (tree, nodes) = lay_out(&[cyclic, leaf(10.0, 100.0, Some(AlignSelf::BASELINE), None)], false);
+
+    assert_eq!(tree.layout(nodes[0]).unwrap().location.y, 0.0);
+    assert_eq!(tree.layout(nodes[0]).unwrap().size.height, 100.0);
+    assert_eq!(tree.layout(nodes[1]).unwrap().location.y, 0.0);
+}
+
+#[test]
 fn measured_baselines_align_the_items_of_a_row() {
     let mut tree = TaffyTree::<f32>::new();
     tree.disable_rounding();

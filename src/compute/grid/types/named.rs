@@ -367,16 +367,10 @@ impl<S: CheapCloneStr> NamedLineResolver<S> {
         filter_lines: &dyn Fn(&[u32]) -> &[u32],
     ) -> GridLine {
         let name = name.as_ref();
-        let mut idx = idx;
         let explicit_track_count = match axis {
             GridAreaAxis::Row => self.explicit_row_count as i32,
             GridAreaAxis::Column => self.explicit_column_count as i32,
         };
-
-        // An index of 0 is used to represent "no index specified".
-        if idx == 0 {
-            idx = 1;
-        }
 
         // The `idx`th line of `lines`, from the end when `idx` is negative. Without enough such lines, each implicit
         // line on the side of the explicit grid in the direction of the search has the name (CSS Grid 2 §8.3): the
@@ -396,35 +390,21 @@ impl<S: CheapCloneStr> NamedLineResolver<S> {
             line.clamp(i16::MIN as i64, i16::MAX as i64) as i16
         }
 
-        // Lookup lines
+        // A `<custom-ident>` alone (an index of 0) first matches the edge of a named area: the first line named
+        // `<custom-ident>-start` or `<custom-ident>-end`, else the first line of its name (CSS Grid 2 §8.3). With an
+        // index, the lines of its name count first. A name that no line has names each implicit line on the side of
+        // the search.
         let line_lookup = match axis {
             GridAreaAxis::Row => &self.row_lines,
             GridAreaAxis::Column => &self.column_lines,
         };
-        if let Some(lines) = line_lookup.get(name) {
-            return GridLine::from(get_line(filter_lines(lines), explicit_track_count, idx));
-        } else {
-            // TODO: eliminate string allocations
-            match end {
-                GridAreaEnd::Start => {
-                    let implicit_name = format!("{name}-start");
-                    if let Some(lines) = line_lookup.get(&*implicit_name) {
-                        // println!("IMPLICIT COL {implicit_name}");
-                        return GridLine::from(get_line(filter_lines(lines), explicit_track_count, idx));
-                    }
-                }
-                GridAreaEnd::End => {
-                    let implicit_name = format!("{name}-end");
-                    if let Some(lines) = line_lookup.get(&*implicit_name) {
-                        // println!("IMPLICIT ROW {implicit_name}");
-                        return GridLine::from(get_line(filter_lines(lines), explicit_track_count, idx));
-                    }
-                }
-            }
-        }
-
-        // A name that no line has names each implicit line on the side of the search (CSS Grid 2 §8.3).
-        GridLine::from(get_line(&[], explicit_track_count, idx))
+        let edge_name = match end {
+            GridAreaEnd::Start => format!("{name}-start"),
+            GridAreaEnd::End => format!("{name}-end"),
+        };
+        let (named, edge) = (line_lookup.get(name), line_lookup.get(&*edge_name));
+        let (lines, idx) = if idx == 0 { (edge.or(named), 1) } else { (named.or(edge), idx) };
+        GridLine::from(get_line(lines.map_or(&[][..], |lines| filter_lines(lines)), explicit_track_count, idx))
     }
 
     /// Adds `names`, the names of the lines of `axis` that a subgrid takes from its parent grid, from its first line
@@ -591,6 +571,32 @@ mod tests {
             resolved_start_line(&resolver, GridPlacement::NamedLine(DefaultCheapStr::from("missing"), i16::MIN)),
             i16::MIN
         );
+    }
+
+    #[test]
+    fn a_name_alone_matches_the_edges_of_its_area_before_the_lines_of_its_name() {
+        let names = |names: &[&str]| -> Vec<DefaultCheapStr> { names.iter().map(|&name| name.into()).collect() };
+        let style = Style::<DefaultCheapStr> {
+            grid_template_column_names: vec![
+                names(&["a-start"]),
+                names(&[]),
+                names(&["a"]),
+                names(&["a-end"]),
+                names(&[]),
+            ],
+            ..Style::DEFAULT
+        };
+        let mut resolver = NamedLineResolver::new(&style, 0, 0);
+        resolver.set_explicit_column_count(4);
+        let a = |index| GridPlacement::NamedLine(DefaultCheapStr::from("a"), index);
+        let resolved = resolver.resolve_column_names(&Line { start: a(0), end: a(0) });
+        let line = |placement| match placement {
+            GenericGridPlacement::Line(line) => line.as_i16(),
+            _ => panic!("expected a resolved line"),
+        };
+
+        assert_eq!((line(resolved.start), line(resolved.end)), (1, 4));
+        assert_eq!(resolved_start_line(&resolver, a(1)), 3);
     }
 
     #[test]

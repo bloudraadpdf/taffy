@@ -494,7 +494,7 @@ fn initialize_track_sizes(
 /// first-baseline items whose span starts at the same track, a last-baseline item with the last-baseline items whose
 /// span ends at the same track. Each item gets an extra margin, at the start for a first baseline and at the end for a
 /// last baseline, that puts its baseline on the baseline furthest from that edge in its group. An item without a
-/// baseline on the axis has one synthesized from the end edge of its border box.
+/// baseline on the axis has one synthesized from the end edge of its border box, unless its size depends on its track.
 fn resolve_item_baselines<Tree: LayoutPartialTree>(
     tree: &mut Tree,
     axes: (AbstractAxis, AbsoluteAxis),
@@ -538,12 +538,22 @@ fn resolve_item_baselines<Tree: LayoutPartialTree>(
                 vertical_margins_are_collapsible: Line::FALSE,
             },
         );
+        let own_baseline = match group {
+            BaselineGroup::First => layout.first_baselines.get(axis),
+            BaselineGroup::Last => layout.last_baselines.get(axis),
+        };
+        // An item whose synthesized baseline depends on the size of its track does not take part: it keeps its
+        // fallback alignment, the start for a first baseline and the end for a last baseline (CSS Grid 2 §10.6)
+        if own_baseline.is_none() && item.size_depends_on_content_sized_track(axis, inner_node_size.get(axis)) {
+            baselines.push(None);
+            continue;
+        }
         let extent = layout.size.get(axis);
         let margins = item.resolved_axis_margins(axis, grid_area_size, item_inline_axis, tree);
         // The distance of the baseline from the edge of the margin box that its group aligns to
         let baseline = match group {
-            BaselineGroup::First => layout.first_baselines.get(axis).unwrap_or(extent) + margins.start,
-            BaselineGroup::Last => extent - layout.last_baselines.get(axis).unwrap_or(extent) + margins.end,
+            BaselineGroup::First => own_baseline.unwrap_or(extent) + margins.start,
+            BaselineGroup::Last => extent - own_baseline.unwrap_or(extent) + margins.end,
         };
         let line = match group {
             BaselineGroup::First => item.placement_indexes(axis).start,

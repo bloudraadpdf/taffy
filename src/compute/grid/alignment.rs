@@ -278,7 +278,11 @@ pub(super) fn align_and_position_item(
         )
     };
 
-    let size = if position == Position::Absolute && (width.is_none() || height.is_none()) {
+    // The final layout lays the item out at its used size, which a size computation finds where the alignment
+    // leaves an axis unknown (CSS Grid 2 §6.2, CSS Box Alignment 3 §6). A leaf measures its content without its
+    // known sizes in a full layout, so a size that it derives from its other axis (a preferred aspect ratio, CSS
+    // Sizing 4 §4.2) exists only in the size computation.
+    let size = if width.is_none() || height.is_none() {
         layout_child(Size { width, height }, RunMode::ComputeSize).size.map(Some)
     } else {
         Size { width, height }

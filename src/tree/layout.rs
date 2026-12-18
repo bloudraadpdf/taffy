@@ -48,10 +48,17 @@ impl InlinePercentageBasis {
     }
 }
 
-/// The inputs passed to a leaf-node measure function
+/// The parent tracks of a measured subgrid: see [`MeasureInput::subgrid_tracks`]
+#[cfg(feature = "grid")]
+pub type MeasuredSubgridTracks<'a> = Option<&'a crate::compute::SubgridTracks<crate::util::sys::DefaultCheapStr>>;
+/// The parent tracks of a measured subgrid: none without grids
+#[cfg(not(feature = "grid"))]
+pub type MeasuredSubgridTracks<'a> = Option<&'a core::convert::Infallible>;
+
+/// The inputs passed to the measure function of a node
 #[derive(Debug, Copy, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize))]
-pub struct MeasureInput {
+pub struct MeasureInput<'a> {
     /// Whether measurement ignores the node's authored size constraints.
     pub sizing_mode: SizingMode,
     /// Dimensions which should be taken as fixed when measuring the node
@@ -64,6 +71,9 @@ pub struct MeasureInput {
     pub available_space: Size<AvailableSpace>,
     /// The axis whose size the caller reads. The size in the other axis is not read.
     pub axis: RequestedAxis,
+    /// The tracks that the parent grid gave the node, a measured subgrid, in its subgridded axes (CSS Grid 2 §9)
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub subgrid_tracks: MeasuredSubgridTracks<'a>,
 }
 
 /// The output of the measure function of a leaf: the size of its content box, and the baselines of its content from

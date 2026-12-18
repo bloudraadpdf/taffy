@@ -656,8 +656,9 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
     /// (CSS Box Alignment 3 §8.1, CSS Grid 2 §9)
     #[cfg(feature = "grid")]
     pub grid_normal_gap: Size<bool>,
-    /// The subgridded axes on which the subgrid has an automatic position in a grid lanes container, so that it could
-    /// take any start there: each of its items contributes to every parent track of that axis (CSS Grid 3 §3.4.1)
+    /// The axes on which the item has an automatic position in a grid lanes container, so that it could take any
+    /// start there (CSS Grid 3 §3.4): an item of a subgrid contributes at each start of the span of the subgrid, and
+    /// each item of such a subgrid on a subgridded axis contributes to every parent track of that axis (§3.4.1)
     #[cfg(feature = "grid")]
     pub grid_subgrid_any_start_axes: Size<bool>,
     /// The `repeat(auto-fill, ...)` of the line name list of each subgridded axis (CSS Grid 2 §9)

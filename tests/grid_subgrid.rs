@@ -381,3 +381,115 @@ fn a_subgrid_without_its_parent_takes_the_tracks_that_it_is_given() {
     assert_eq!(column_sizes(&tree, subgrid), [35.0, 60.0]);
     assert_eq!(tree.layout(second).unwrap().location.x, 50.0);
 }
+
+/// A subgrid with a context is a measured node: the measure function gives its size, with the parent tracks of its
+/// subgridded axes, and its items still size those tracks (CSS Grid 2 §9). A host lays out such a subgrid with an
+/// algorithm that `taffy` does not have, such as grid lanes. WPT `css-grid/grid-lanes/subgrid`.
+#[test]
+fn the_measure_function_gives_the_size_of_a_subgrid_with_a_context() {
+    let mut tree = TaffyTree::<()>::new();
+    tree.disable_rounding();
+    let first = tree.new_leaf(item(20.0, Line { start: line(1), end: auto() })).unwrap();
+    let subgrid = tree.new_with_children(column_subgrid(Style::default()), &[first]).unwrap();
+    tree.set_node_context(subgrid, Some(())).unwrap();
+    let root = tree
+        .new_with_children(
+            Style {
+                display: Display::Grid,
+                grid_template_columns: vec![auto(), length(50.0)],
+                ..Default::default()
+            },
+            &[subgrid],
+        )
+        .unwrap();
+    let mut handed = Vec::new();
+    tree.compute_layout_with_measure_and_calc(
+        root,
+        Size::MAX_CONTENT,
+        |inputs, node, _, _| {
+            if node == subgrid {
+                handed.push(inputs.subgrid_tracks.and_then(|tracks| tracks.columns.clone()));
+            }
+            Size { width: inputs.known_dimensions.width.unwrap_or(0.0), height: 40.0 }
+        },
+        |_, _| 0.0,
+    )
+    .unwrap();
+
+    assert_eq!(tree.layout(subgrid).unwrap().size, Size { width: 70.0, height: 40.0 });
+    assert!(handed.contains(&Some(SubgridAxisTracks {
+        line_names: vec![vec![]; 3],
+        sizes: Some(vec![20.0, 50.0]),
+        gutters: vec![0.0],
+    })));
+}
+
+/// An item that could take any start of a subgridded axis, such as an item with an automatic position in a grid lanes
+/// subgrid, sizes each parent track where it could start (CSS Grid 3 §3.4). WPT
+/// `css-grid/grid-lanes/subgrid/grid-lanes-subgridded-to-grid/track-sizing/grid-lanes-subgrid-intrinsic-sizing`.
+#[test]
+fn an_item_that_could_take_any_start_sizes_each_track_of_the_span_of_its_subgrid() {
+    let any_start = Style {
+        grid_subgrid_any_start_axes: Size { width: true, height: false },
+        ..item(30.0, Line { start: auto(), end: auto() })
+    };
+    let (tree, root, _, _) = lay_out(Style::default(), &[any_start], 0.0);
+
+    assert_eq!(column_sizes(&tree, root), [30.0, 30.0, 5.0]);
+}
+
+/// The row and the text of a 200px column of a grid, with the text in a subgrid inside a subgrid, `inner` and `outer`:
+/// their subgridded axes and side paddings. Their own columns are 100%. The text covers 4000 square pixels, at most
+/// 400px wide.
+fn text_in_nested_subgrids(outer: (Size<bool>, f32), inner: (Size<bool>, f32)) -> (Vec<f32>, Size<f32>) {
+    let mut tree = TaffyTree::<()>::new();
+    tree.disable_rounding();
+    let text = tree.new_leaf(Style::default()).unwrap();
+    let subgrid = |(grid_subgridded_axes, padding)| Style {
+        display: Display::Grid,
+        grid_subgridded_axes,
+        grid_template_columns: vec![percent(1.0)],
+        padding: Rect { left: length(padding), right: length(padding), top: zero(), bottom: zero() },
+        ..Default::default()
+    };
+    let inner = tree.new_with_children(subgrid(inner), &[text]).unwrap();
+    let outer = tree.new_with_children(subgrid(outer), &[inner]).unwrap();
+    let root = Style { display: Display::Grid, grid_template_columns: vec![length(200.0)], ..Default::default() };
+    let root = tree.new_with_children(root, &[outer]).unwrap();
+    tree.compute_layout_with_measure(root, Size::MAX_CONTENT, |known, available, _, _, _| {
+        let width = known.width.unwrap_or(match available.width {
+            AvailableSpace::MinContent => 10.0,
+            AvailableSpace::MaxContent => 400.0,
+            AvailableSpace::Definite(width) => width.min(400.0),
+        });
+        Size { width, height: known.height.unwrap_or(4000.0 / width) }
+    })
+    .unwrap();
+    let DetailedLayoutInfo::Grid(info) = tree.detailed_layout_info(root) else {
+        panic!("a grid keeps its detailed layout information");
+    };
+    (info.rows.sizes.clone(), tree.layout(text).unwrap().size)
+}
+
+/// The edges of a subgrid are extra margins of the items of the subgrids inside it on an axis that it shares, also of
+/// those whose own tracks hold them there, around the area of their subgrid (CSS Grid 2 §9): while the parent sizes
+/// its row, the text has the 160px of its own column, which is the 200px column less the 20px paddings of the outer
+/// subgrid once. WPT `css-grid/subgrid/auto-track-sizing-002`.
+#[test]
+fn the_edges_of_a_subgrid_around_the_own_columns_of_a_subgrid_count_once() {
+    let (rows, text) =
+        text_in_nested_subgrids((Size { width: true, height: true }, 20.0), (Size { width: false, height: true }, 0.0));
+
+    assert_eq!((rows, text), (vec![25.0], Size { width: 160.0, height: 25.0 }));
+}
+
+/// The edges of a subgrid that shares the own columns of a subgrid around it are extra margins of its items in those
+/// columns (CSS Grid 2 §9): while the parent sizes its row, the text has the 200px column of the outer subgrid less
+/// the 20px paddings of the inner subgrid.
+#[test]
+fn the_edges_of_a_subgrid_in_the_own_columns_of_a_subgrid_are_extra_margins_there() {
+    let (rows, text) =
+        text_in_nested_subgrids((Size { width: false, height: true }, 0.0), (Size { width: true, height: true }, 20.0));
+
+    assert_eq!((rows, text), (vec![25.0], Size { width: 160.0, height: 25.0 }));
+}
