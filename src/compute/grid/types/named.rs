@@ -66,6 +66,14 @@ pub(crate) struct NamedLineResolver<S: CheapCloneStr> {
     explicit_row_count: u16,
 }
 
+/// Keeps the names of the lines of an explicit grid of `track_count` tracks in `map`
+fn keep_explicit_lines<S: CheapCloneStr>(map: &mut Map<StrHasher<S>, Vec<u32>>, track_count: u16) {
+    map.retain(|_, lines| {
+        lines.retain(|line| *line <= u32::from(track_count) + 1);
+        !lines.is_empty()
+    });
+}
+
 /// Utility function to create or update an entry in a line name map
 fn upsert_line_name_map<S: CheapCloneStr>(map: &mut Map<StrHasher<S>, Vec<u32>>, key: S, value: u32) {
     map.entry(StrHasher(key)).and_modify(|lines| lines.push(value)).or_insert_with(|| single_value_vec(value));
@@ -494,14 +502,17 @@ impl<S: CheapCloneStr> NamedLineResolver<S> {
         self.area_row_count
     }
 
-    /// Set the number of columns in the explicit grid
+    /// Set the number of columns in the explicit grid. The names of lines past its last line are ignored: a line name
+    /// list of a subgrid can name more lines than its span holds (CSS Grid 2 §9).
     pub(crate) fn set_explicit_column_count(&mut self, count: u16) {
         self.explicit_column_count = count;
+        keep_explicit_lines(&mut self.column_lines, count);
     }
 
-    /// Set the number of rows in the explicit grid
+    /// Set the number of rows in the explicit grid. The names of lines past its last line are ignored (CSS Grid 2 §9).
     pub(crate) fn set_explicit_row_count(&mut self, count: u16) {
         self.explicit_row_count = count;
+        keep_explicit_lines(&mut self.row_lines, count);
     }
 }
 
@@ -638,6 +649,28 @@ mod tests {
         assert_eq!(repetitions, 2);
         let lines = [line("a", 1), line("x", 1), line("y", 1), line("x", 2), line("y", 2), line("z", 1)];
         assert_eq!(lines, [1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn the_names_of_lines_past_the_explicit_grid_are_ignored() {
+        let names = |names: &[&str]| -> Vec<DefaultCheapStr> { names.iter().map(|&name| name.into()).collect() };
+        let style = Style::<DefaultCheapStr> {
+            grid_subgridded_axes: Size { width: true, height: false },
+            grid_template_column_names: vec![names(&[]), names(&[]), names(&[]), names(&["x"])],
+            ..Style::DEFAULT
+        };
+        // A span of 2 tracks has 3 lines: the fourth name set names no line, thus no line is named `x` and the last
+        // `x` is an implicit line before the explicit grid (CSS Grid 2 §8.3, §9)
+        let mut resolver = NamedLineResolver::new(&style, 0, 0);
+        resolver.set_explicit_column_count(2);
+        let resolved = resolver.resolve_column_names(&Line {
+            start: GridPlacement::NamedLine(DefaultCheapStr::from("x"), -1),
+            end: GridPlacement::Auto,
+        });
+        match resolved.start {
+            GenericGridPlacement::Line(line) => assert!(line.as_i16() < 0, "line {}", line.as_i16()),
+            _ => panic!("expected a resolved line"),
+        }
     }
 
     #[test]
