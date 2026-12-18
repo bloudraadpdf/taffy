@@ -283,6 +283,71 @@ fn an_item_of_a_nested_subgrid_has_its_area_in_the_standalone_rows_of_the_outer_
     assert_eq!(column_sizes(&tree, root), [25.0]);
 }
 
+/// A subgrid sizes its own columns before its parent sizes the rows that it shares (CSS Grid 2 §9, §12.1): its
+/// automatic column takes the 80px min-content width of its text, wider than the 60px of its content box in the 100px
+/// column of its parent, and the text is as high at that width while the parent sizes its row. WPT
+/// `css-grid/subgrid/auto-track-sizing-001`.
+#[test]
+fn a_subgrid_sizes_its_own_columns_before_its_parent_sizes_its_rows() {
+    let mut tree = TaffyTree::<()>::new();
+    tree.disable_rounding();
+    let text = tree.new_leaf(Style::default()).unwrap();
+    let subgrid = Style {
+        display: Display::Grid,
+        grid_subgridded_axes: Size { width: false, height: true },
+        padding: Rect { left: length(20.0), right: length(20.0), top: zero(), bottom: zero() },
+        ..Default::default()
+    };
+    let subgrid = tree.new_with_children(subgrid, &[text]).unwrap();
+    let root = Style { display: Display::Grid, grid_template_columns: vec![length(100.0)], ..Default::default() };
+    let root = tree.new_with_children(root, &[subgrid]).unwrap();
+    // The text covers 4000 square pixels, at most 400px wide and at least 80px
+    tree.compute_layout_with_measure(root, Size::MAX_CONTENT, |known, available, _, _, _| {
+        let width = known.width.unwrap_or(match available.width {
+            AvailableSpace::MinContent => 80.0,
+            AvailableSpace::MaxContent => 400.0,
+            AvailableSpace::Definite(width) => width.clamp(80.0, 400.0),
+        });
+        Size { width, height: known.height.unwrap_or(4000.0 / width) }
+    })
+    .unwrap();
+
+    assert_eq!(tree.layout(text).unwrap().size, Size { width: 80.0, height: 50.0 });
+}
+
+/// A percentage gap of a subgrid refers to its content box, which the parent rows size: it is cyclic while the parent
+/// sizes them, and resolves against zero (CSS Grid 2 §9, CSS Box Alignment 3 §8.1). The rows keep the 10px of their
+/// items; the subgrid then has its 50% gap of its 20px. WPT `css-grid/subgrid/grid-gap-003`.
+#[test]
+fn a_percentage_gap_of_a_subgrid_is_cyclic_while_its_parent_sizes_its_rows() {
+    let mut tree = TaffyTree::<()>::new();
+    tree.disable_rounding();
+    let row_item = |row| Style {
+        size: Size { width: length(10.0), height: length(10.0) },
+        grid_row: Line { start: line(row), end: auto() },
+        ..Default::default()
+    };
+    let items = [tree.new_leaf(row_item(1)).unwrap(), tree.new_leaf(row_item(2)).unwrap()];
+    let subgrid = Style {
+        display: Display::Grid,
+        grid_row: Line { start: line(1), end: span(2) },
+        grid_subgridded_axes: Size { width: false, height: true },
+        gap: Size { width: zero(), height: percent(0.5) },
+        ..Default::default()
+    };
+    let subgrid = tree.new_with_children(subgrid, &items).unwrap();
+    let root =
+        Style { display: Display::Grid, size: Size { width: length(200.0), height: auto() }, ..Default::default() };
+    let root = tree.new_with_children(root, &[subgrid]).unwrap();
+    tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
+
+    let DetailedLayoutInfo::Grid(info) = tree.detailed_layout_info(root) else {
+        panic!("a grid keeps its detailed layout information");
+    };
+    assert_eq!(info.rows.sizes, [10.0, 10.0]);
+    assert_eq!(tree.layout(items[1]).unwrap().location.y, 15.0);
+}
+
 #[test]
 fn a_subgrid_without_its_parent_takes_the_tracks_that_it_is_given() {
     let mut tree = TaffyTree::<()>::new();

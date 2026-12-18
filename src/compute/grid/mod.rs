@@ -299,7 +299,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     );
 
     // The items of each subgrid among the items size the tracks of its subgridded axes (CSS Grid 2 §9)
-    let subgrid_spans = subgrid::collect_subgrid_items(
+    let (subgrid_spans, mut standalone_columns) = subgrid::collect_subgrid_items(
         tree,
         &mut items,
         &subgrid::SubgridParent {
@@ -407,6 +407,19 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
         },
     );
     subgrid::hand_over_tracks(tree, &subgrid_spans, Some((&columns[..], final_col_counts)), None, false);
+    subgrid::size_standalone_columns(
+        tree,
+        &mut standalone_columns,
+        &mut items,
+        &columns,
+        &rows,
+        Size { width: final_col_counts, height: final_row_counts },
+        available_grid_space,
+        inner_node_size,
+        |track: &GridTrack, parent_size: Option<f32>, tree: &Tree| {
+            track.max_track_sizing_function.definite_value(parent_size, |val, basis| tree.calc(val, basis))
+        },
+    );
     let initial_column_sum = sum_f64(columns.iter().map(|track| track.base_size));
     inner_node_size.width = inner_node_size.width.or_else(|| initial_column_sum.into());
 
@@ -570,6 +583,17 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             |track: &GridTrack, _, _| Some(track.base_size),
         );
         subgrid::hand_over_tracks(tree, &subgrid_spans, Some((&columns[..], final_col_counts)), None, false);
+        subgrid::size_standalone_columns(
+            tree,
+            &mut standalone_columns,
+            &mut items,
+            &columns,
+            &rows,
+            Size { width: final_col_counts, height: final_row_counts },
+            available_grid_space,
+            inner_node_size,
+            |track: &GridTrack, _, _| Some(track.base_size),
+        );
 
         // Row sizing must be re-run (once) if:
         //   - The grid container's height was initially indefinite and there are any rows with percentage track sizing functions
