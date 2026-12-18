@@ -271,7 +271,9 @@ impl<S: CheapCloneStr> NamedLineResolver<S> {
                 } else {
                     (explicit_track_count + 1 + end_line.as_i16() as i32).max(0) as u32
                 };
-                let start_line = self.find_line_index(name, *idx as i32, axis, GridAreaEnd::Start, &|lines| {
+                // A span at the start counts back from the end line, to the first line (CSS Grid 2 §8.3.1)
+                let count = -i32::from((*idx).max(1));
+                let start_line = self.find_line_index(name, count, axis, GridAreaEnd::Start, &|lines| {
                     let point = lines.partition_point(|line| *line < normalized_end_line);
                     &lines[..point]
                 });
@@ -525,6 +527,32 @@ mod tests {
             resolved_start_line(&resolver, GridPlacement::NamedLine(DefaultCheapStr::from("missing"), i16::MIN)),
             22_767
         );
+    }
+
+    #[test]
+    fn a_named_span_at_the_start_counts_back_from_the_end_line() {
+        let names = |names: &[&str]| -> Vec<DefaultCheapStr> { names.iter().map(|&name| name.into()).collect() };
+        let style = Style::<DefaultCheapStr> {
+            grid_template_column_names: vec![names(&[]), names(&["b"]), names(&[]), names(&["b"]), names(&[])],
+            ..Style::DEFAULT
+        };
+        let mut resolver = NamedLineResolver::new(&style, 0, 0);
+        resolver.set_explicit_column_count(4);
+        let start = |count| {
+            let resolved = resolver.resolve_column_names(&Line {
+                start: GridPlacement::NamedSpan(DefaultCheapStr::from("b"), count),
+                end: GridPlacement::Line(GridLine::from(5)),
+            });
+            match resolved.start {
+                GenericGridPlacement::Line(line) => line.as_i16(),
+                _ => panic!("expected a resolved line"),
+            }
+        };
+
+        assert_eq!(start(1), 4);
+        assert_eq!(start(2), 2);
+        // The third line named `b` is the implicit line before line 1: line -6, with line -1 the last line
+        assert_eq!(start(3), -6);
     }
 
     #[test]
