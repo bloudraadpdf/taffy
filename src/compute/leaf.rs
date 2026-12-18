@@ -140,6 +140,7 @@ where
         known_size,
         cfg!(feature = "content_size"),
         has_styles_preventing_being_collapsed_through,
+        run_mode == RunMode::PerformLayout,
     ) {
         measure_function(
             match run_mode {
@@ -181,16 +182,19 @@ where
     }
 }
 
-/// Return true if the layout of a leaf reads the size that its measure function gives
+/// Return true if the layout of a leaf reads what its measure function gives
 ///
 /// The measured size gives each dimension that is not known, the content size, and the collapse-through state of a
-/// node whose styles let margins collapse through it.
+/// node whose styles let margins collapse through it. A full layout also reports the baselines of the content, which
+/// its parent aligns (CSS Box Alignment 3 §9).
 fn reads_measured_size(
     known_size: Size<Option<f32>>,
     content_size_is_output: bool,
     styles_prevent_collapse_through: bool,
+    reports_baselines: bool,
 ) -> bool {
     content_size_is_output
+        || reports_baselines
         || !styles_prevent_collapse_through
         || known_size.width.is_none()
         || known_size.height.is_none()
@@ -202,13 +206,14 @@ mod tests {
     use crate::geometry::Size;
 
     #[test]
-    fn a_known_size_needs_a_measurement_only_for_the_content_size_or_the_collapse_state() {
+    fn a_known_size_needs_a_measurement_only_for_the_content_size_the_collapse_state_or_the_baselines() {
         let known = Size { width: Some(1.0), height: Some(1.0) };
 
-        assert!(!reads_measured_size(known, false, true));
-        assert!(reads_measured_size(known, true, true));
-        assert!(reads_measured_size(known, false, false));
-        assert!(reads_measured_size(Size { width: None, ..known }, false, true));
-        assert!(reads_measured_size(Size { height: None, ..known }, false, true));
+        assert!(!reads_measured_size(known, false, true, false));
+        assert!(reads_measured_size(known, true, true, false));
+        assert!(reads_measured_size(known, false, false, false));
+        assert!(reads_measured_size(known, false, true, true));
+        assert!(reads_measured_size(Size { width: None, ..known }, false, true, false));
+        assert!(reads_measured_size(Size { height: None, ..known }, false, true, false));
     }
 }
