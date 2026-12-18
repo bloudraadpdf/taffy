@@ -239,8 +239,8 @@ pub(super) fn collect_subgrid_items<Tree: LayoutGridContainer>(
 }
 
 /// The items of the subgrid `span`, whose grid area in its parent is `area`, that size the tracks of the parent, in
-/// the lines of the parent: its own items, the items of its own subgrids, and a hypothetical empty item in each edge
-/// track without items.
+/// the lines of the parent: its own items, the items of its own subgrids, and the hypothetical items that carry its
+/// edges.
 fn subgrid_items<Tree: LayoutGridContainer>(
     tree: &Tree,
     span: &SubgridSpan<Tree::CustomIdent>,
@@ -345,17 +345,36 @@ fn subgrid_items<Tree: LayoutGridContainer>(
     };
     collect_subgrid_items(tree, &mut local, &own);
 
-    // A hypothetical empty item in each edge track of a subgridded axis that no item sizes
+    // The edges of the subgrid on each subgridded axis (CSS Grid 2 §9): when no item sizes the track at an edge, each
+    // item that spans into the occupied track closest to that edge contributes again as a hypothetical item whose span
+    // goes on to the edge, and which the edge inflates below. An empty subgrid gives one empty item over its span.
     let mut edge_items = Vec::new();
     for axis in [AbsoluteAxis::Horizontal, AbsoluteAxis::Vertical] {
-        let count = span.axis(axis).map_or(0, |span_axis| span_axis.lines.span());
-        let edge_tracks = match count {
-            0 => [None, None],
-            1 => [Some(0), None],
-            _ => [Some(0), Some(count - 1)],
+        let Some(count) = span.axis(axis).map(|span_axis| span_axis.lines.span() as i16) else {
+            continue;
         };
-        for track in edge_tracks.into_iter().flatten().filter(|&track| !track_has_item(&local, axis, track)) {
-            edge_items.push(edge_item::<Tree::CustomIdent>(span.node, axis, track));
+        let sizing = || local.iter().filter(|item| item.sizes_tracks.get_abs(axis));
+        let first = sizing().map(|item| axis_lines(item, axis).start.0).min();
+        let last = sizing().map(|item| axis_lines(item, axis).end.0).max();
+        let (Some(first), Some(last)) = (first, last) else {
+            let lines = Line { start: OriginZeroLine(0), end: OriginZeroLine(count) };
+            edge_items.push(edge_item::<Tree::CustomIdent>(span.node, axis, lines));
+            continue;
+        };
+        for item in sizing() {
+            let lines = axis_lines(item, axis);
+            let (start, end) = (OriginZeroLine(0), OriginZeroLine(count));
+            let stretched = [
+                (lines.start.0 == first && first > 0).then_some(Line { start, end: lines.end }),
+                (lines.end.0 == last && last < count).then_some(Line { start: lines.start, end }),
+            ];
+            for lines in stretched.into_iter().flatten() {
+                let mut hypothetical = item.clone();
+                set_axis_lines(&mut hypothetical, axis, lines);
+                hypothetical.sizes_tracks =
+                    Size { width: axis == AbsoluteAxis::Horizontal, height: axis == AbsoluteAxis::Vertical };
+                edge_items.push(hypothetical);
+            }
         }
     }
     local.extend(edge_items);
@@ -503,8 +522,8 @@ impl StandaloneArea {
     }
 }
 
-/// A hypothetical empty item of the subgrid `node` in the track `track` of `axis`, which sizes no other axis
-fn edge_item<S: CheapCloneStr>(node: NodeId, axis: AbsoluteAxis, track: u16) -> GridItem {
+/// A hypothetical empty item of the subgrid `node` on the lines `lines` of `axis`, which sizes no other axis
+fn edge_item<S: CheapCloneStr>(node: NodeId, axis: AbsoluteAxis, lines: Line<OriginZeroLine>) -> GridItem {
     let first = Line { start: OriginZeroLine(0), end: OriginZeroLine(1) };
     let mut item = GridItem::new_with_placement_style_and_order(
         node,
@@ -515,20 +534,10 @@ fn edge_item<S: CheapCloneStr>(node: NodeId, axis: AbsoluteAxis, track: u16) -> 
         AlignItems::START,
         0,
     );
-    let track = OriginZeroLine(track as i16);
-    set_axis_lines(&mut item, axis, Line { start: track, end: track + 1 });
+    set_axis_lines(&mut item, axis, lines);
     item.origin = GridItemOrigin::SubgridEdge;
     item.sizes_tracks = Size { width: axis == AbsoluteAxis::Horizontal, height: axis == AbsoluteAxis::Vertical };
     item
-}
-
-/// Shows if an item of `items` sizes the track `track` of `axis`
-fn track_has_item(items: &[GridItem], axis: AbsoluteAxis, track: u16) -> bool {
-    let track = track as i16;
-    items.iter().any(|item| {
-        let lines = axis_lines(item, axis);
-        item.sizes_tracks.get_abs(axis) && lines.start.0 <= track && lines.end.0 > track
-    })
 }
 
 /// Puts the items of `items` that size the tracks of `axis` first, and returns how many there are

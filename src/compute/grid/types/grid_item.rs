@@ -66,7 +66,7 @@ pub(in crate::compute::grid) enum GridItemOrigin {
     Child,
     /// An item of a subgrid of the grid, which sizes the tracks of the grid in the subgridded axes (CSS Grid 2 §9)
     SubgridDescendant,
-    /// A hypothetical empty item in an edge track of a subgrid without items, which carries the edges of the subgrid
+    /// A hypothetical empty item over the span of a subgrid without items, which carries the edges of the subgrid
     /// into the sizes of the tracks of the grid (CSS Grid 2 §9)
     SubgridEdge,
 }

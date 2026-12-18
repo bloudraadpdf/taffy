@@ -317,6 +317,9 @@ impl<S: CheapCloneStr> NamedLineResolver<S> {
             idx = 1;
         }
 
+        // The `idx`th line of `lines`, from the end when `idx` is negative. Without enough such lines, each implicit
+        // line on the side of the explicit grid in the direction of the search has the name (CSS Grid 2 §8.3): the
+        // count goes on past the last line when `idx` is positive, and before the first line when it is negative.
         fn get_line(lines: &[u32], explicit_track_count: i32, idx: i32) -> i16 {
             let abs_idx = idx.unsigned_abs() as usize;
             let line = if abs_idx <= lines.len() {
@@ -326,12 +329,8 @@ impl<S: CheapCloneStr> NamedLineResolver<S> {
                     lines[lines.len() - abs_idx] as i64
                 }
             } else {
-                let remaining_lines = (abs_idx - lines.len()) as i64 * idx.signum() as i64;
-                if idx > 0 {
-                    explicit_track_count as i64 + 1 + remaining_lines
-                } else {
-                    -(explicit_track_count as i64 + 1 + remaining_lines)
-                }
+                let past_explicit_grid = explicit_track_count as i64 + 1 + (abs_idx - lines.len()) as i64;
+                past_explicit_grid * idx.signum() as i64
             };
             line.clamp(i16::MIN as i64, i16::MAX as i64) as i16
         }
@@ -363,20 +362,8 @@ impl<S: CheapCloneStr> NamedLineResolver<S> {
             }
         }
 
-        // The CSS Grid specification has a weird quirk where it matches non-existent line names
-        // to the first (positive) implicit line in the grid
-        //
-        // We add/subtract 2 to the explicit track count because (in each axis) a grid has one more explicit
-        // grid line than it has tracks. And the fallback line is the line *after* that.
-        //
-        // See: <https://github.com/w3c/csswg-drafts/issues/966#issuecomment-277042153>
-        let line = if idx > 0 {
-            explicit_track_count as i64 + 1 + idx as i64
-        } else {
-            -(explicit_track_count as i64 + 1 + idx as i64)
-        };
-
-        GridLine::from(line.clamp(i16::MIN as i64, i16::MAX as i64) as i16)
+        // A name that no line has names each implicit line on the side of the search (CSS Grid 2 §8.3).
+        GridLine::from(get_line(&[], explicit_track_count, idx))
     }
 
     /// Adds `names`, the names of the lines of `axis` that a subgrid takes from its parent grid, from its first line
