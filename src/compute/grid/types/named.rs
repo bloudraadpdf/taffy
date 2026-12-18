@@ -590,7 +590,7 @@ mod tests {
         resolver.set_explicit_column_count(4);
         let a = |index| GridPlacement::NamedLine(DefaultCheapStr::from("a"), index);
         let resolved = resolver.resolve_column_names(&Line { start: a(0), end: a(0) });
-        let line = |placement| match placement {
+        let line = |placement: NonNamedGridPlacement| match placement {
             GenericGridPlacement::Line(line) => line.as_i16(),
             _ => panic!("expected a resolved line"),
         };

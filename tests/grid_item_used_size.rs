@@ -7,7 +7,7 @@ mod tests {
     /// final layout.
     #[test]
     fn the_final_layout_keeps_a_width_that_the_measure_derives_from_the_known_height() {
-        for (alignment, x) in [(AlignSelf::Start, 0.0), (AlignSelf::Center, 50.0), (AlignSelf::End, 100.0)] {
+        for (alignment, x) in [(AlignSelf::START, 0.0), (AlignSelf::CENTER, 50.0), (AlignSelf::END, 100.0)] {
             let mut tree = TaffyTree::<()>::new();
             let item = tree.new_leaf(Style { justify_self: Some(alignment), ..Default::default() }).unwrap();
             let root = tree

@@ -456,13 +456,14 @@ fn subgrid_items<Tree: LayoutGridContainer>(
                         node: span.node,
                         sized: false,
                     });
-                match standalone_area_mut(item, axis) {
+                let standalone = standalone_area_mut(item, axis);
+                match standalone {
                     Some(inner) => {
                         if let Some(own) = own {
                             inner.enclose(own);
                         }
                     }
-                    None => *standalone_area = own,
+                    None => *standalone = own,
                 }
                 // The item has an estimate of the grid area of the subgrid in the parent
                 set_axis_lines(item, axis, area.get_abs(axis));
@@ -701,8 +702,8 @@ impl StandaloneArea {
 
     /// The outermost of these areas
     fn outermost_mut(&mut self) -> &mut StandaloneArea {
-        match &mut self.outer {
-            Some(outer) => outer.outermost_mut(),
+        match self.outer {
+            Some(ref mut outer) => outer.outermost_mut(),
             None => self,
         }
     }
