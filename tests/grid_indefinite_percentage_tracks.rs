@@ -26,4 +26,31 @@ mod tests {
         tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
         assert_eq!(tree.layout(root).unwrap().size.height, 15.0);
     }
+
+    /// A percentage gap of a grid whose content box is not definite resolves against zero for its intrinsic size (CSS
+    /// Box Alignment 3 §8.3), and not against its minimum size: two items of 20px make a grid of 40px whatever its
+    /// `min-width` of 10px.
+    #[test]
+    fn an_indefinite_percentage_gap_resolves_against_zero_and_not_the_minimum_size() {
+        let mut tree = TaffyTree::<()>::new();
+        let item = |tree: &mut TaffyTree<()>| {
+            tree.new_leaf(Style { size: Size { width: length(20.0), height: length(10.0) }, ..Default::default() })
+                .unwrap()
+        };
+        let items = [item(&mut tree), item(&mut tree)];
+        let root = tree
+            .new_with_children(
+                Style {
+                    display: Display::Grid,
+                    grid_template_columns: vec![auto(), auto()],
+                    gap: Size { width: percent(0.2), height: zero() },
+                    min_size: Size { width: length(10.0), height: auto() },
+                    ..Default::default()
+                },
+                &items,
+            )
+            .unwrap();
+        tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
+        assert_eq!(tree.layout(root).unwrap().size.width, 40.0);
+    }
 }

@@ -306,7 +306,7 @@ pub(super) fn track_sizing_algorithm<Tree: LayoutPartialTree>(
     // 11.4 Initialise Track sizes
     // Initialize each track’s base size and growth limit.
     let percentage_basis = inner_node_size.get(axis).or(axis_min_size);
-    initialize_track_sizes(tree, axis_tracks, percentage_basis);
+    initialize_track_sizes(tree, axis_tracks, percentage_basis, inner_node_size.get(axis));
 
     // 11.5.1 Shim item baselines
     resolve_item_baselines(
@@ -438,14 +438,18 @@ fn flush_planned_growth_limit_increases(tracks: &mut [GridTrack], set_infinitely
 }
 
 /// 11.4 Initialise Track sizes
-/// Initialize each track’s base size and growth limit.
+/// Initialize each track’s base size and growth limit. A percentage of a track resolves against `percentage_basis`,
+/// and a percentage of a gutter against `gap_basis`, the size of the content box: a percentage gap of a content box
+/// that is not definite resolves against zero (CSS Box Alignment 3 §8.3).
 #[inline(always)]
 fn initialize_track_sizes(
     tree: &impl LayoutPartialTree,
     axis_tracks: &mut [GridTrack],
-    axis_inner_node_size: Option<f32>,
+    percentage_basis: Option<f32>,
+    gap_basis: Option<f32>,
 ) {
     for track in axis_tracks.iter_mut() {
+        let axis_inner_node_size = if track.kind == GridTrackKind::Gutter { gap_basis } else { percentage_basis };
         #[cfg(feature = "calc")]
         if track.max_track_sizing_function.0.tag() == CompactLength::FIT_CONTENT_CALC_TAG {
             track.fit_content_calc_limit = track
