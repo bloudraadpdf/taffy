@@ -67,6 +67,11 @@ impl TrackCounts {
     pub const fn implicit_end_line(&self) -> OriginZeroLine {
         OriginZeroLine((self.explicit + self.positive_implicit) as i16)
     }
+
+    /// The first and the last line of the implicit grid
+    pub const fn implicit_lines(&self) -> Line<OriginZeroLine> {
+        Line { start: self.implicit_start_line(), end: self.implicit_end_line() }
+    }
 }
 
 /// Conversion functions between OriginZero coordinates and CellOccupancyMatrix track indexes

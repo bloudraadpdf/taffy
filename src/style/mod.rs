@@ -656,6 +656,10 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
     /// (CSS Box Alignment 3 §8.1, CSS Grid 2 §9)
     #[cfg(feature = "grid")]
     pub grid_normal_gap: Size<bool>,
+    /// The subgridded axes on which the subgrid has an automatic position in a grid lanes container, so that it could
+    /// take any start there: each of its items contributes to every parent track of that axis (CSS Grid 3 §3.4.1)
+    #[cfg(feature = "grid")]
+    pub grid_subgrid_any_start_axes: Size<bool>,
 
     // Grid container named properties
     /// Defines the rectangular grid areas
@@ -774,6 +778,8 @@ impl<S: CheapCloneStr> Style<S> {
         grid_subgrid_reversed_axes: Size { width: false, height: false },
         #[cfg(feature = "grid")]
         grid_normal_gap: Size { width: false, height: false },
+        #[cfg(feature = "grid")]
+        grid_subgrid_any_start_axes: Size { width: false, height: false },
         #[cfg(feature = "grid")]
         intrinsic_preferred_size: Size { width: false, height: false },
         #[cfg(feature = "grid")]
@@ -1219,6 +1225,10 @@ impl<S: CheapCloneStr> GridContainerStyle for Style<S> {
         self.grid_normal_gap
     }
     #[inline(always)]
+    fn grid_subgrid_any_start_axes(&self) -> Size<bool> {
+        self.grid_subgrid_any_start_axes
+    }
+    #[inline(always)]
     fn gap(&self) -> Size<LengthPercentage> {
         self.gap
     }
@@ -1359,6 +1369,10 @@ impl<T: GridContainerStyle> GridContainerStyle for &'_ T {
     #[inline(always)]
     fn grid_normal_gap(&self) -> Size<bool> {
         (*self).grid_normal_gap()
+    }
+    #[inline(always)]
+    fn grid_subgrid_any_start_axes(&self) -> Size<bool> {
+        (*self).grid_subgrid_any_start_axes()
     }
     #[inline(always)]
     fn gap(&self) -> Size<LengthPercentage> {
@@ -1531,6 +1545,8 @@ mod tests {
             grid_subgrid_reversed_axes: Size { width: false, height: false },
             #[cfg(feature = "grid")]
             grid_normal_gap: Size { width: false, height: false },
+            #[cfg(feature = "grid")]
+            grid_subgrid_any_start_axes: Size { width: false, height: false },
             #[cfg(feature = "grid")]
             intrinsic_preferred_size: Size { width: false, height: false },
             #[cfg(feature = "grid")]

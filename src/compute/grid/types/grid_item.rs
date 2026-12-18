@@ -1,5 +1,6 @@
 //! Contains GridItem used to represent a single grid item during layout
 use super::GridTrack;
+use crate::compute::grid::subgrid::StandaloneArea;
 use crate::compute::grid::util::{sum_f64, sum_f64_option};
 use crate::compute::grid::OriginZeroLine;
 use crate::geometry::{AbsoluteAxis, AbstractAxis};
@@ -80,7 +81,7 @@ pub(in crate::compute::grid) enum BaselineGroup {
 }
 
 /// Represents a single grid item
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(in super::super) struct GridItem {
     /// The id of the node that this item represents
     pub node: NodeId,
@@ -127,6 +128,9 @@ pub(in super::super) struct GridItem {
     /// The extra margins that the subgrids between the grid and the item add at their edges and their inner gutters
     /// (CSS Grid 2 §9)
     pub subgrid_margin: Rect<f32>,
+    /// The tracks of the subgrid that holds the item on each standalone axis of that subgrid (`width`: the columns,
+    /// `height`: the rows), which give the item its grid area there (CSS Grid 2 §9)
+    pub standalone_area: Size<Option<StandaloneArea>>,
     /// The item's align_self property, or the parent's align_items property is not set
     pub align_self: AlignSelf,
     /// The item's justify_self property, or the parent's justify_items property is not set
@@ -199,6 +203,7 @@ impl GridItem {
             origin: GridItemOrigin::Child,
             sizes_tracks: Size { width: true, height: true },
             subgrid_margin: Rect::ZERO,
+            standalone_area: Size { width: None, height: None },
             align_self: style.align_self().unwrap_or(parent_align_items),
             justify_self: style.justify_self().unwrap_or(parent_justify_items),
             baseline_shim: Rect::ZERO,
@@ -458,12 +463,22 @@ impl GridItem {
             })),
         );
 
-        size.set(
-            axis.other(),
+        let other_axis_area =
             sum_f64_option(other_axis_tracks[self.track_range_excluding_lines(axis.other())].iter().map(|track| {
                 get_track_size_estimate(track, available_space.get(axis.other()))
                     .map(|size| size + track.content_alignment_adjustment)
-            })),
+            }));
+        // The item of a subgrid on a standalone axis of that subgrid has its area in the tracks of the subgrid
+        let standalone_area = match axis.other() {
+            AbstractAxis::Inline => &self.standalone_area.width,
+            AbstractAxis::Block => &self.standalone_area.height,
+        };
+        size.set(
+            axis.other(),
+            match standalone_area {
+                Some(standalone_area) => standalone_area.size(other_axis_area, resolve_calc_value),
+                None => other_axis_area,
+            },
         );
 
         size

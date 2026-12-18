@@ -5,7 +5,7 @@
 //! border and padding of the subgrid at each edge that it touches, and for half the difference between the gaps at
 //! each inner gutter that it touches. Once the parent sizes its tracks, it hands their sizes, gutters and line names
 //! to the subgrid.
-use super::explicit_grid::{compute_explicit_grid_size_in_axis, AutoRepeatStrategy};
+use super::explicit_grid::{compute_explicit_grid_size_in_axis, initialize_grid_tracks, AutoRepeatStrategy};
 use super::implicit_grid::compute_grid_size_estimate;
 use super::placement::{clamp_subgridded_axes, place_grid_items};
 use super::types::{CellOccupancyMatrix, GridItem, GridItemOrigin, GridTrack, NamedLineResolver, TrackCounts};
@@ -13,9 +13,10 @@ use super::OriginZeroLine;
 use crate::geometry::{AbsoluteAxis, AbstractAxis, Line, Rect, Size};
 use crate::style::{AlignItems, LengthPercentage, MaxTrackSizingFunction, MinTrackSizingFunction, Position};
 use crate::tree::{LayoutPartialTreeExt, NodeId};
-use crate::util::sys::{GridTrackVec, Vec};
-use crate::util::ResolveOrZero;
-use crate::{BoxGenerationMode, CheapCloneStr, CoreStyle, GridContainerStyle, LayoutGridContainer};
+use crate::util::sys::{f32_max, GridTrackVec, Vec};
+use super::util::sum_f64_option;
+use crate::util::{MaybeMath, MaybeResolve, ResolveOrZero};
+use crate::{BoxGenerationMode, BoxSizing, CheapCloneStr, CoreStyle, Dimension, GridContainerStyle, LayoutGridContainer};
 
 /// The tracks that a subgrid takes from its parent grid in its subgridded axes (CSS Grid 2 §9)
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -66,23 +67,22 @@ impl<S: CheapCloneStr> SubgridAxisTracks<S> {
         let gap = gap(extent - edges.start - edges.end);
         let half_difference = |index: usize| gap.map_or(0.0, |gap| (parent_gutter(index) - gap) / 2.0);
 
-        // The start and the end of each track, from the start of the grid area of the subgrid
+        // The start and the end of each track, from the start of the grid area of the subgrid. A track that its edges
+        // or gutters overlap ends at its start: it has no size, and the gutters keep their positions.
         let mut parent_start = 0.0;
         let areas: Vec<Line<f32>> = sizes
             .iter()
             .enumerate()
             .map(|(index, &size)| {
                 let parent_end = parent_start + size;
-                let area = Line {
-                    start: if index == 0 { edges.start } else { parent_start - half_difference(index - 1) },
-                    end: if index == last { extent - edges.end } else { parent_end + half_difference(index) },
-                };
+                let start = if index == 0 { edges.start } else { parent_start - half_difference(index - 1) };
+                let end = if index == last { extent - edges.end } else { parent_end + half_difference(index) };
                 parent_start = parent_end + parent_gutter(index);
-                area
+                Line { start, end: end.max(start) }
             })
             .collect();
         Some(SubgridUsedTracks {
-            sizes: areas.iter().map(|area| (area.end - area.start).max(0.0)).collect(),
+            sizes: areas.iter().map(|area| area.end - area.start).collect(),
             gutters: areas.windows(2).map(|pair| (pair[1].start - pair[0].end).max(0.0)).collect(),
         })
     }
@@ -136,6 +136,8 @@ pub(super) struct SubgridParent<'a, S: CheapCloneStr> {
     pub(super) gap: Size<f32>,
     /// The basis of the percentages of the margins, borders and paddings of the subgrids
     pub(super) edge_basis: Option<f32>,
+    /// The first and the last line of the grid on each axis
+    pub(super) lines: Size<Line<OriginZeroLine>>,
 }
 
 /// The lines of `item` on `axis`
@@ -248,6 +250,7 @@ fn subgrid_items<Tree: LayoutGridContainer>(
     let calc = |value: *const (), basis: f32| tree.calc(value, basis);
     let style = tree.get_grid_container_style(span.node);
     let subgridded = style.grid_subgridded_axes();
+    let any_start = style.grid_subgrid_any_start_axes();
 
     // The explicit grid: the span on a subgridded axis, the template on another
     let explicit = |axis: AbsoluteAxis| match span.axis(axis) {
@@ -309,8 +312,38 @@ fn subgrid_items<Tree: LayoutGridContainer>(
         height: subgrid_gap(&style, AbsoluteAxis::Vertical, parent.edge_basis, calc).unwrap_or(parent.gap.height),
     };
     let edges = subgrid_edges(&style, parent.edge_basis, calc);
+    // The content-box size that the style of the subgrid gives it, and the tracks of each standalone axis, which hold
+    // its items there: on that axis the subgrid lays out as an ordinary grid item (CSS Grid 2 §9)
+    let edge_inset: Rect<f32> = style.padding().resolve_or_zero(parent.edge_basis, calc)
+        + style.border().resolve_or_zero(parent.edge_basis, calc);
+    let box_sizing_adjustment =
+        if style.box_sizing() == BoxSizing::ContentBox { edge_inset.sum_axes() } else { Size::ZERO };
+    let resolve = |size: Size<Dimension>| size.maybe_resolve(Size::NONE, calc).maybe_add(box_sizing_adjustment);
+    let content_size = resolve(style.size())
+        .maybe_clamp(resolve(style.min_size()), resolve(style.max_size()))
+        .maybe_sub((edge_inset + crate::compute::scrollbar_gutters(&style)).sum_axes());
+    let standalone_tracks = |axis: AbsoluteAxis, repetitions: u16| {
+        let mut tracks = Vec::new();
+        if span.axis(axis).is_none() {
+            initialize_grid_tracks(&mut tracks, *occupancy.track_counts(axis), &style, axis, repetitions, |_| true);
+        }
+        tracks
+    };
+    let standalone_tracks = Size {
+        width: standalone_tracks(AbsoluteAxis::Horizontal, column_repetitions),
+        height: standalone_tracks(AbsoluteAxis::Vertical, row_repetitions),
+    };
     drop(style);
-    collect_subgrid_items(tree, &mut local, &SubgridParent { resolver: &resolver, gap, edge_basis: parent.edge_basis });
+    let own = SubgridParent {
+        resolver: &resolver,
+        gap,
+        edge_basis: parent.edge_basis,
+        lines: Size {
+            width: occupancy.track_counts(AbsoluteAxis::Horizontal).implicit_lines(),
+            height: occupancy.track_counts(AbsoluteAxis::Vertical).implicit_lines(),
+        },
+    };
+    collect_subgrid_items(tree, &mut local, &own);
 
     // A hypothetical empty item in each edge track of a subgridded axis that no item sizes
     let mut edge_items = Vec::new();
@@ -355,7 +388,34 @@ fn subgrid_items<Tree: LayoutGridContainer>(
                     set_rect_axis(&mut item.subgrid_margin, axis, margin);
                 }
                 None => {
-                    // The tracks of the axis belong to the subgrid: the item has an estimate of its grid area there
+                    // The tracks of the axis belong to the subgrid: the item has its grid area in them. An item that
+                    // has its area in the tracks of a subgrid inside this one keeps it.
+                    let counts = *occupancy.track_counts(axis);
+                    let lines = axis_lines(item, axis);
+                    let standalone_area = match axis {
+                        AbsoluteAxis::Horizontal => &mut item.standalone_area.width,
+                        AbsoluteAxis::Vertical => &mut item.standalone_area.height,
+                    };
+                    match standalone_area {
+                        Some(nested) => nested.nested = true,
+                        None => {
+                            *standalone_area = lines
+                                .start
+                                .try_into_track_vec_index(counts)
+                                .zip(lines.end.try_into_track_vec_index(counts))
+                                .map(|(start, end)| StandaloneArea {
+                                    tracks: match axis {
+                                        AbsoluteAxis::Horizontal => standalone_tracks.width.clone(),
+                                        AbsoluteAxis::Vertical => standalone_tracks.height.clone(),
+                                    },
+                                    range: start + 1..end,
+                                    size: content_size.get_abs(axis),
+                                    edges: rect_axis(edges, axis).start + rect_axis(edges, axis).end,
+                                    nested: false,
+                                })
+                        }
+                    }
+                    // The item has an estimate of the grid area of the subgrid in the parent
                     set_axis_lines(item, axis, area.get_abs(axis));
                     set_rect_axis(&mut item.subgrid_margin, axis, rect_axis(edges, axis));
                     match axis {
@@ -370,7 +430,77 @@ fn subgrid_items<Tree: LayoutGridContainer>(
         }
     }
     local.retain(|item| item.sizes_tracks.width || item.sizes_tracks.height);
+
+    // A subgrid that could take any start of an axis places each item in every parent track of that axis that the
+    // item could span (CSS Grid 3 §3.4.1)
+    for axis in [AbsoluteAxis::Horizontal, AbsoluteAxis::Vertical] {
+        if !any_start.get_abs(axis) || span.axis(axis).is_none() {
+            continue;
+        }
+        let lines = parent.lines.get_abs(axis);
+        local = local
+            .into_iter()
+            .flat_map(|item| {
+                let count = axis_lines(&item, axis).span() as i16;
+                (lines.start.0..=lines.end.0 - count).map(move |start| {
+                    let mut copy = item.clone();
+                    let lines = Line { start: OriginZeroLine(start), end: OriginZeroLine(start + count) };
+                    set_axis_lines(&mut copy, axis, lines);
+                    copy
+                })
+            })
+            .collect();
+    }
     local
+}
+
+/// The tracks of a standalone axis of a subgrid that hold an item of the subgrid (CSS Grid 2 §9), from which the item
+/// has its grid area on that axis while its parent grid sizes its tracks
+#[derive(Debug, Clone)]
+pub(in crate::compute::grid) struct StandaloneArea {
+    /// The tracks and gutters of the axis of the subgrid
+    tracks: Vec<GridTrack>,
+    /// The tracks and gutters of the item among `tracks`
+    range: core::ops::Range<usize>,
+    /// The definite content-box size of the subgrid on the axis from its style
+    size: Option<f32>,
+    /// The sum of the margins, borders, paddings and scrollbar gutters of the subgrid on the axis
+    edges: f32,
+    /// A subgrid between the parent grid and this subgrid has its own tracks on the axis: the area of the item in the
+    /// parent grid is not the area of this subgrid
+    nested: bool,
+}
+
+impl StandaloneArea {
+    /// The grid area of the item, with the edges of the subgrid, when the subgrid has the grid area `subgrid_area` in
+    /// its parent grid (CSS Grid 2 §12.1). A track has the size of its definite maximum sizing function, and a flexible
+    /// track its share of the space that the other tracks leave in the subgrid (§12.7.1). Without a size for each of
+    /// its tracks, the item has the space that the other tracks leave, which its tracks stretch to fill (§12.8).
+    /// `None` when neither is known.
+    pub(in crate::compute::grid) fn size(
+        &self,
+        subgrid_area: Option<f32>,
+        calc: &impl Fn(*const (), f32) -> f32,
+    ) -> Option<f32> {
+        let content =
+            self.size.or_else(|| subgrid_area.filter(|_| !self.nested).map(|area| f32_max(area - self.edges, 0.0)));
+        let definite = |track: &GridTrack| track.max_track_sizing_function.definite_value(content, calc);
+        let fr = || {
+            let others = sum_f64_option(self.tracks.iter().filter(|track| !track.is_flexible()).map(definite))?;
+            let flex = self.tracks.iter().map(GridTrack::flex_factor).sum::<f32>();
+            Some(f32_max(content? - others, 0.0) / f32_max(flex, 1.0))
+        };
+        let size = |track: &GridTrack| {
+            if track.is_flexible() { Some(fr()? * track.flex_factor()) } else { definite(track) }
+        };
+        let (before, rest) = self.tracks.split_at(self.range.start);
+        let (inside, after) = rest.split_at(self.range.len());
+        let span = sum_f64_option(inside.iter().map(size)).or_else(|| {
+            let outside = sum_f64_option(before.iter().chain(after).map(size))?;
+            Some(f32_max(content? - outside, 0.0))
+        })?;
+        Some(span + self.edges)
+    }
 }
 
 /// A hypothetical empty item of the subgrid `node` in the track `track` of `axis`, which sizes no other axis

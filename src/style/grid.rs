@@ -282,6 +282,13 @@ pub trait GridContainerStyle: CoreStyle {
         Style::<Self::CustomIdent>::DEFAULT.grid_normal_gap
     }
 
+    /// The subgridded axes on which the subgrid has an automatic position in a grid lanes container, so that it could
+    /// take any start there: each of its items contributes to every parent track of that axis (CSS Grid 3 §3.4.1)
+    #[inline(always)]
+    fn grid_subgrid_any_start_axes(&self) -> Size<bool> {
+        Style::<Self::CustomIdent>::DEFAULT.grid_subgrid_any_start_axes
+    }
+
     /// How large should the gaps between items in a grid or flex container be?
     #[inline(always)]
     fn gap(&self) -> Size<LengthPercentage> {

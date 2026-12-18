@@ -297,6 +297,10 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             resolver: &name_resolver,
             gap: style.gap().resolve_or_zero(inner_node_size, |val, basis| tree.calc(val, basis)),
             edge_basis: inner_node_size.width,
+            lines: Size {
+                width: cell_occupancy_matrix.track_counts(AbsoluteAxis::Horizontal).implicit_lines(),
+                height: cell_occupancy_matrix.track_counts(AbsoluteAxis::Vertical).implicit_lines(),
+            },
         },
     );
 
