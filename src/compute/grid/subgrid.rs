@@ -16,7 +16,7 @@ use super::OriginZeroLine;
 use crate::geometry::{AbsoluteAxis, AbstractAxis, Line, Rect, Size};
 use crate::style::{AlignItems, LengthPercentage, MaxTrackSizingFunction, MinTrackSizingFunction, Position};
 use crate::tree::{LayoutPartialTreeExt, NodeId};
-use crate::util::sys::{f32_max, GridTrackVec, Vec};
+use crate::util::sys::{f32_max, Box, GridTrackVec, Vec};
 use super::util::sum_f64_option;
 use crate::util::{MaybeMath, MaybeResolve, ResolveOrZero};
 use crate::{BoxGenerationMode, BoxSizing, CheapCloneStr, CoreStyle, Dimension, GridContainerStyle, LayoutGridContainer};
@@ -387,31 +387,34 @@ fn subgrid_items<Tree: LayoutGridContainer>(
                 }
                 None => {
                     // The tracks of the axis belong to the subgrid: the item has its grid area in them. An item that
-                    // has its area in the tracks of a subgrid inside this one keeps it.
+                    // has its area in the tracks of a subgrid inside this one has the area of that subgrid here.
                     let counts = *occupancy.track_counts(axis);
                     let lines = axis_lines(item, axis);
+                    let own = lines
+                        .start
+                        .try_into_track_vec_index(counts)
+                        .zip(lines.end.try_into_track_vec_index(counts))
+                        .map(|(start, end)| StandaloneArea {
+                            tracks: match axis {
+                                AbsoluteAxis::Horizontal => standalone_tracks.width.clone(),
+                                AbsoluteAxis::Vertical => standalone_tracks.height.clone(),
+                            },
+                            range: start + 1..end,
+                            size: content_size.get_abs(axis),
+                            edges: rect_axis(edges, axis).start + rect_axis(edges, axis).end,
+                            outer: None,
+                        });
                     let standalone_area = match axis {
                         AbsoluteAxis::Horizontal => &mut item.standalone_area.width,
                         AbsoluteAxis::Vertical => &mut item.standalone_area.height,
                     };
                     match standalone_area {
-                        Some(nested) => nested.nested = true,
-                        None => {
-                            *standalone_area = lines
-                                .start
-                                .try_into_track_vec_index(counts)
-                                .zip(lines.end.try_into_track_vec_index(counts))
-                                .map(|(start, end)| StandaloneArea {
-                                    tracks: match axis {
-                                        AbsoluteAxis::Horizontal => standalone_tracks.width.clone(),
-                                        AbsoluteAxis::Vertical => standalone_tracks.height.clone(),
-                                    },
-                                    range: start + 1..end,
-                                    size: content_size.get_abs(axis),
-                                    edges: rect_axis(edges, axis).start + rect_axis(edges, axis).end,
-                                    nested: false,
-                                })
+                        Some(inner) => {
+                            if let Some(own) = own {
+                                inner.enclose(own);
+                            }
                         }
+                        None => *standalone_area = own,
                     }
                     // The item has an estimate of the grid area of the subgrid in the parent
                     set_axis_lines(item, axis, area.get_abs(axis));
@@ -491,24 +494,46 @@ pub(in crate::compute::grid) struct StandaloneArea {
     size: Option<f32>,
     /// The sum of the margins, borders, paddings and scrollbar gutters of the subgrid on the axis
     edges: f32,
-    /// A subgrid between the parent grid and this subgrid has its own tracks on the axis: the area of the item in the
-    /// parent grid is not the area of this subgrid
-    nested: bool,
+    /// The area of the subgrid in the tracks of a subgrid around it whose axis is standalone too: the subgrid has its
+    /// grid area there, not in the parent grid
+    outer: Option<Box<StandaloneArea>>,
 }
 
 impl StandaloneArea {
-    /// The grid area of the item, with the edges of the subgrid, when the subgrid has the grid area `subgrid_area` in
-    /// its parent grid (CSS Grid 2 §12.1). A track has the size of its definite maximum sizing function, and a flexible
-    /// track its share of the space that the other tracks leave in the subgrid (§12.7.1). Without a size for each of
-    /// its tracks, the item has the space that the other tracks leave, which its tracks stretch to fill (§12.8).
-    /// `None` when neither is known.
+    /// Puts `outer`, the area of the outermost subgrid of these areas in the tracks of a subgrid around it, around them
+    fn enclose(&mut self, outer: StandaloneArea) {
+        match &mut self.outer {
+            Some(area) => area.enclose(outer),
+            None => self.outer = Some(Box::new(outer)),
+        }
+    }
+
+    /// The grid area of the item, with the edges of the outermost subgrid, when that subgrid has the grid area
+    /// `subgrid_area` in its parent grid (see `span`). `None` when it is not known.
     pub(in crate::compute::grid) fn size(
         &self,
         subgrid_area: Option<f32>,
         calc: &impl Fn(*const (), f32) -> f32,
     ) -> Option<f32> {
-        let content =
-            self.size.or_else(|| subgrid_area.filter(|_| !self.nested).map(|area| f32_max(area - self.edges, 0.0)));
+        Some(self.span(subgrid_area, calc)? + self.outermost_edges())
+    }
+
+    fn outermost_edges(&self) -> f32 {
+        self.outer.as_ref().map_or(self.edges, |outer| outer.outermost_edges())
+    }
+
+    /// The extent of the tracks of the item in the subgrid, when the outermost subgrid has the grid area
+    /// `subgrid_area` in its parent grid (CSS Grid 2 §12.1). The subgrid has its own size, or its area in the subgrid
+    /// around it, else `subgrid_area`, less its edges. A track has the size of its definite maximum sizing function,
+    /// and a flexible track its share of the space that the other tracks leave in the subgrid (§12.7.1). Without a
+    /// size for each of its tracks, the item has the space that the other tracks leave, which its tracks stretch to
+    /// fill (§12.8). `None` when neither is known.
+    fn span(&self, subgrid_area: Option<f32>, calc: &impl Fn(*const (), f32) -> f32) -> Option<f32> {
+        let area = match &self.outer {
+            Some(outer) => outer.span(subgrid_area, calc),
+            None => subgrid_area,
+        };
+        let content = self.size.or_else(|| area.map(|area| f32_max(area - self.edges, 0.0)));
         let definite = |track: &GridTrack| track.max_track_sizing_function.definite_value(content, calc);
         let fr = || {
             let others = sum_f64_option(self.tracks.iter().filter(|track| !track.is_flexible()).map(definite))?;
@@ -520,11 +545,10 @@ impl StandaloneArea {
         };
         let (before, rest) = self.tracks.split_at(self.range.start);
         let (inside, after) = rest.split_at(self.range.len());
-        let span = sum_f64_option(inside.iter().map(size)).or_else(|| {
+        sum_f64_option(inside.iter().map(size)).or_else(|| {
             let outside = sum_f64_option(before.iter().chain(after).map(size))?;
             Some(f32_max(content? - outside, 0.0))
-        })?;
-        Some(span + self.edges)
+        })
     }
 }
 

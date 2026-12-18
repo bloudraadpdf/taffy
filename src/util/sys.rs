@@ -35,6 +35,9 @@ mod std {
     pub(crate) type Map<K, V> = std::collections::HashMap<K, V, std::collections::hash_map::RandomState>;
     /// An allocation-backend agnostic vector type
     pub(crate) type Vec<A> = std::vec::Vec<A>;
+    #[cfg(feature = "grid")]
+    /// A box on the heap
+    pub(crate) type Box<A> = std::boxed::Box<A>;
     /// A vector of child nodes
     pub(crate) type ChildrenVec<A> = std::vec::Vec<A>;
     #[cfg(feature = "grid")]
@@ -121,6 +124,9 @@ mod alloc {
     pub(crate) type Map<K, V> = alloc::collections::BTreeMap<K, V>;
     /// An allocation-backend agnostic vector type
     pub(crate) type Vec<A> = alloc::vec::Vec<A>;
+    #[cfg(feature = "grid")]
+    /// A box on the heap
+    pub(crate) type Box<A> = alloc::boxed::Box<A>;
     /// A vector of child nodes
     pub(crate) type ChildrenVec<A> = alloc::vec::Vec<A>;
     #[cfg(feature = "grid")]

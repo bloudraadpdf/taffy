@@ -259,6 +259,30 @@ fn a_subgrid_clamps_the_placement_past_its_columns_before_it_places_its_automati
     assert_eq!(locations.iter().map(|point| (point.x, point.y)).collect::<Vec<_>>(), expected);
 }
 
+/// A subgrid inside a subgrid whose rows are standalone too has its grid area in the rows of the outer subgrid (CSS
+/// Grid 2 §9, §12.1): its 4 flexible rows share the 100px row of the outer subgrid. The item of the inner subgrid
+/// is 25px high there, thus 25px wide with its aspect ratio, while the parent sizes its columns. WPT
+/// `css-grid/subgrid/standalone-axis-size-011`.
+#[test]
+fn an_item_of_a_nested_subgrid_has_its_area_in_the_standalone_rows_of_the_outer_subgrid() {
+    let mut tree = TaffyTree::<()>::new();
+    tree.disable_rounding();
+    let size = Size { width: auto(), height: percent(1.0) };
+    let item = tree.new_leaf(Style { size, aspect_ratio: Some(1.0), ..Default::default() }).unwrap();
+    let column_subgrid = |rows| Style {
+        display: Display::Grid,
+        grid_subgridded_axes: Size { width: true, height: false },
+        grid_template_rows: rows,
+        ..Default::default()
+    };
+    let inner = tree.new_with_children(column_subgrid(vec![fr(1.0); 4]), &[item]).unwrap();
+    let outer = tree.new_with_children(column_subgrid(vec![length(100.0)]), &[inner]).unwrap();
+    let root = tree.new_with_children(Style { display: Display::Grid, ..Default::default() }, &[outer]).unwrap();
+    tree.compute_layout(root, Size::MIN_CONTENT).unwrap();
+
+    assert_eq!(column_sizes(&tree, root), [25.0]);
+}
+
 #[test]
 fn a_subgrid_without_its_parent_takes_the_tracks_that_it_is_given() {
     let mut tree = TaffyTree::<()>::new();
