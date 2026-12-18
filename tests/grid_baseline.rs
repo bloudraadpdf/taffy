@@ -1,6 +1,7 @@
 #![cfg(feature = "grid")]
 
 use taffy::prelude::*;
+use taffy::geometry::Point;
 use taffy::MeasureOutput;
 
 /// A leaf of `width` by `height` with the self alignment `align_self` and `justify_self`
