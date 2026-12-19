@@ -1690,6 +1690,6 @@ mod tests {
         assert_type_size::<GridTemplateComponent<Arc<str>>>(56);
         assert_type_size::<GridPlacement<Arc<str>>>(24);
         assert_type_size::<Line<GridPlacement<Arc<str>>>>(48);
-        assert_type_size::<Style<Arc<str>>>(688);
+        assert_type_size::<Style<Arc<str>>>(696);
     }
 }
