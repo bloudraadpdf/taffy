@@ -715,7 +715,8 @@ mod tests {
             }),
             ..Style::DEFAULT
         };
-        let resolver = NamedLineResolver::new(&style, 0, 0);
+        let mut resolver = NamedLineResolver::new(&style, 0, 0);
+        resolver.set_explicit_column_count(u16::MAX);
         assert_eq!(
             resolved_start_line(&resolver, GridPlacement::NamedLine(DefaultCheapStr::from("area-start"), 1)),
             i16::MAX

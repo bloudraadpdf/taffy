@@ -1,9 +1,9 @@
 //! Implements the track sizing algorithm
 //! <https://www.w3.org/TR/css-grid-1/#layout-algorithm>
-use super::types::{BaselineGroup, GridItem, GridTrack, GridTrackKind, TrackCounts};
+use super::types::{GridItem, GridTrack, GridTrackKind, TrackCounts};
 use super::util::{sum_f64, sum_f64_option};
 use crate::geometry::{AbsoluteAxis, AbstractAxis, Line, Size};
-use crate::style::{AlignContent, AlignContentKeyword, AvailableSpace};
+use crate::style::{AlignContent, AlignContentKeyword, AvailableSpace, BaselineGroup, SynthesizedBaseline};
 use crate::tree::{LayoutInput, LayoutPartialTree, LayoutPartialTreeExt, RequestedAxis, RunMode, SizingMode};
 use crate::util::sys::{f32_max, f32_min, Vec};
 use crate::util::MaybeMath;
@@ -291,6 +291,7 @@ pub(super) fn track_sizing_algorithm<Tree: LayoutPartialTree>(
     tree: &mut Tree,
     axis: AbstractAxis,
     item_inline_axis: AbsoluteAxis,
+    synthesized_baseline: SynthesizedBaseline,
     definite_expansion_size: Option<f32>,
     axis_min_size: Option<f32>,
     axis_max_size: Option<f32>,
@@ -312,6 +313,7 @@ pub(super) fn track_sizing_algorithm<Tree: LayoutPartialTree>(
     resolve_item_baselines(
         tree,
         (axis, item_inline_axis),
+        synthesized_baseline,
         axis_tracks,
         other_axis_tracks,
         items,
@@ -494,10 +496,13 @@ fn initialize_track_sizes(
 /// first-baseline items whose span starts at the same track, a last-baseline item with the last-baseline items whose
 /// span ends at the same track. Each item gets an extra margin, at the start for a first baseline and at the end for a
 /// last baseline, that puts its baseline on the baseline furthest from that edge in its group. An item without a
-/// baseline on the axis has one synthesized from the end edge of its border box, unless its size depends on its track.
+/// baseline on the axis has one synthesized at `synthesized` in its border box. Such an item, or an item that aligns its
+/// content, takes no part if its size depends on its track.
+#[allow(clippy::too_many_arguments)]
 fn resolve_item_baselines<Tree: LayoutPartialTree>(
     tree: &mut Tree,
     axes: (AbstractAxis, AbsoluteAxis),
+    synthesized: SynthesizedBaseline,
     axis_tracks: &[GridTrack],
     other_axis_tracks: &[GridTrack],
     items: &mut [GridItem],
@@ -542,18 +547,21 @@ fn resolve_item_baselines<Tree: LayoutPartialTree>(
             BaselineGroup::First => layout.first_baselines.get(axis),
             BaselineGroup::Last => layout.last_baselines.get(axis),
         };
-        // An item whose synthesized baseline depends on the size of its track does not take part: it keeps its
-        // fallback alignment, the start for a first baseline and the end for a last baseline (CSS Grid 2 §10.6)
-        if own_baseline.is_none() && item.size_depends_on_content_sized_track(axis, inner_node_size.get(axis)) {
+        // An item whose synthesized baseline or whose padding depends on the size of its track does not take part: it
+        // keeps its fallback alignment, the start for a first baseline and the end for a last baseline (CSS Grid 2
+        // §10.6)
+        if (own_baseline.is_none() || item.self_baseline_group(axis).is_none())
+            && item.size_depends_on_content_sized_track(axis, inner_node_size.get(axis)) {
             baselines.push(None);
             continue;
         }
         let extent = layout.size.get(axis);
         let margins = item.resolved_axis_margins(axis, grid_area_size, item_inline_axis, tree);
+        let own_baseline = own_baseline.unwrap_or(extent * synthesized.fraction());
         // The distance of the baseline from the edge of the margin box that its group aligns to
         let baseline = match group {
-            BaselineGroup::First => own_baseline.unwrap_or(extent) + margins.start,
-            BaselineGroup::Last => extent - own_baseline.unwrap_or(extent) + margins.end,
+            BaselineGroup::First => own_baseline + margins.start,
+            BaselineGroup::Last => extent - own_baseline + margins.end,
         };
         let line = match group {
             BaselineGroup::First => item.placement_indexes(axis).start,

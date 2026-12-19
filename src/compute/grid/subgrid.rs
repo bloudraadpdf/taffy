@@ -16,7 +16,7 @@ use super::OriginZeroLine;
 use crate::geometry::{AbsoluteAxis, AbstractAxis, Line, Rect, Size};
 use crate::style::{
     AlignContent, AlignItems, AvailableSpace, JustifyContent, LengthPercentage, MaxTrackSizingFunction,
-    MinTrackSizingFunction, Position,
+    MinTrackSizingFunction, Position, SynthesizedBaseline,
 };
 use crate::tree::{LayoutPartialTree, LayoutPartialTreeExt, NodeId};
 use crate::util::sys::{f32_max, Box, GridTrackVec, Vec};
@@ -345,6 +345,8 @@ fn subgrid_items<Tree: LayoutGridContainer>(
         height: subgrid_gap(&style, AbsoluteAxis::Vertical, None, calc).unwrap_or(parent.gap.height),
     };
     let edges = subgrid_edges(&style, parent.edge_basis, calc);
+    // Half the difference between the gaps is an extra margin at each inner gutter (CSS Grid 2 §9)
+    let gutter_margin = |axis: AbsoluteAxis| (gap.get_abs(axis) - parent.gap.get_abs(axis)) / 2.0;
     // The content-box size that the style of the subgrid gives it, and the tracks of each standalone axis, which hold
     // its items there: on that axis the subgrid lays out as an ordinary grid item (CSS Grid 2 §9)
     let edge_inset: Rect<f32> = style.padding().resolve_or_zero(parent.edge_basis, calc)
@@ -368,6 +370,7 @@ fn subgrid_items<Tree: LayoutGridContainer>(
     };
     let justify_content = style.justify_content().unwrap_or(JustifyContent::STRETCH);
     let item_inline_axis = style.grid_item_inline_axis().absolute_axis();
+    let synthesized_baseline = style.grid_synthesized_baselines().width;
     drop(style);
     let own = SubgridParent {
         resolver: &resolver,
@@ -420,10 +423,10 @@ fn subgrid_items<Tree: LayoutGridContainer>(
                     margin = Line { start: margin.end, end: margin.start };
                 }
                 let edge = rect_axis(edges, axis);
-                let gutter_delta = (gap.get_abs(axis) - parent.gap.get_abs(axis)) / 2.0;
+                let gutter = gutter_margin(axis);
                 let added = Line {
-                    start: if start == 0 { edge.start } else { gutter_delta },
-                    end: if end == count { edge.end } else { gutter_delta },
+                    start: if start == 0 { edge.start } else { gutter },
+                    end: if end == count { edge.end } else { gutter },
                 };
                 margin.start += added.start;
                 margin.end += added.end;
@@ -508,6 +511,7 @@ fn subgrid_items<Tree: LayoutGridContainer>(
             items,
             justify_content,
             item_inline_axis,
+            synthesized_baseline,
         }
     });
     for item in &mut local {
@@ -523,8 +527,8 @@ fn subgrid_items<Tree: LayoutGridContainer>(
         }
     }
     // A hypothetical empty item in each edge track of a subgridded axis that no item sizes carries the margin, border,
-    // padding and scrollbar gutter of the subgrid at that edge into the sizes of the parent tracks (CSS Grid 2 §9). It
-    // stands for no item, so no gutter of the subgrid widens it.
+    // padding and scrollbar gutter of the subgrid at that edge into the sizes of the parent tracks (CSS Grid 2 §9). A
+    // subgrid without items on the axis is an empty item in each track that it spans, so its gutters widen it too.
     let mut edge_items = Vec::new();
     for axis in [AbsoluteAxis::Horizontal, AbsoluteAxis::Vertical] {
         let Some(span_axis) = span.axis(axis).filter(|span_axis| span_axis.lines.span() > 0) else {
@@ -532,21 +536,24 @@ fn subgrid_items<Tree: LayoutGridContainer>(
         };
         let (first, last) = (span_axis.lines.start, span_axis.lines.end - 1u16);
         let edge = rect_axis(edges, axis);
-        let tracks = [first, last];
-        for &track in if first == last { &tracks[..1] } else { &tracks[..] } {
-            let sized = local.iter().any(|item| {
-                let lines = axis_lines(item, axis);
-                item.sizes_tracks.get_abs(axis) && lines.start <= track && lines.end > track
-            });
-            if !sized {
-                let margin = Line {
-                    start: if track == first { edge.start } else { 0.0 },
-                    end: if track == last { edge.end } else { 0.0 },
-                };
-                let lines = Line { start: track, end: track + 1u16 };
-                edge_items.push(edge_item::<Tree::CustomIdent>(span.node, axis, lines, area, margin));
-            }
-        }
+        let sizing_lines: Vec<Line<OriginZeroLine>> =
+            local.iter().filter(|item| item.sizes_tracks.get_abs(axis)).map(|item| axis_lines(item, axis)).collect();
+        let (tracks, gutter) = if sizing_lines.is_empty() {
+            ((first.0..=last.0).map(OriginZeroLine).collect(), gutter_margin(axis))
+        } else {
+            let mut tracks = Vec::from([first, last]);
+            tracks.dedup();
+            tracks.retain(|track| !sizing_lines.iter().any(|lines| lines.start <= *track && lines.end > *track));
+            (tracks, 0.0)
+        };
+        edge_items.extend(tracks.into_iter().map(|track| {
+            let margin = Line {
+                start: if track == first { edge.start } else { gutter },
+                end: if track == last { edge.end } else { gutter },
+            };
+            let lines = Line { start: track, end: track + 1u16 };
+            edge_item::<Tree::CustomIdent>(span.node, axis, lines, area, margin)
+        }));
     }
     local.extend(edge_items);
     local.retain(|item| item.sizes_tracks.width || item.sizes_tracks.height);
@@ -590,6 +597,8 @@ pub(super) struct StandaloneColumns {
     justify_content: JustifyContent,
     /// The inline axis of the items of the subgrid
     item_inline_axis: AbsoluteAxis,
+    /// Where an item of the subgrid without a baseline in its columns synthesizes one
+    synthesized_baseline: SynthesizedBaseline,
 }
 
 /// Sizes the own columns of each subgrid of `subgrids` (see [`StandaloneColumns`]) in the parent columns `columns`
@@ -636,6 +645,7 @@ pub(super) fn size_standalone_columns<Tree: LayoutPartialTree>(
             tree,
             AbstractAxis::Inline,
             subgrid.item_inline_axis,
+            subgrid.synthesized_baseline,
             content,
             None,
             None,

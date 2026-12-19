@@ -148,6 +148,14 @@ fn an_empty_subgrid_gives_its_edges_to_its_edge_tracks() {
 }
 
 #[test]
+fn an_empty_subgrid_gives_its_gutters_to_the_tracks_that_it_spans() {
+    let (tree, root, _, _) =
+        lay_out(Style { gap: Size { width: length(100.0), height: zero() }, ..Default::default() }, &[], 20.0);
+
+    assert_eq!(column_sizes(&tree, root), [40.0, 40.0, 5.0]);
+}
+
+#[test]
 fn a_reversed_subgrid_maps_its_first_line_to_the_last_parent_line() {
     let (tree, root, subgrid, items) = lay_out(
         Style { grid_subgrid_reversed_axes: Size { width: true, height: false }, ..Default::default() },

@@ -2,7 +2,7 @@
 //! <https://www.w3.org/TR/css-grid-1>
 use crate::geometry::{AbsoluteAxis, AbstractAxis, InBothAbsAxis};
 use crate::geometry::{Line, Point, Rect, Size};
-use crate::style::{AlignItems, AvailableSpace, Position};
+use crate::style::{AlignItems, AvailableSpace, BaselineGroup, Position, SynthesizedBaseline};
 use crate::tree::{Layout, LayoutInput, LayoutOutput, LayoutPartialTreeExt, NodeId, RunMode, SizingMode};
 use crate::util::debug::debug_log;
 use crate::util::sys::{f32_max, f32_min, GridTrackVec, Vec};
@@ -22,7 +22,7 @@ use track_sizing::{
     determine_if_item_crosses_flexible_or_intrinsic_tracks, resolve_item_track_indexes, track_sizing_algorithm,
 };
 use types::{
-    subgrid_line_name_repetitions, BaselineGroup, CellOccupancyMatrix, GridItem, GridItemOrigin, GridTrack,
+    subgrid_line_name_repetitions, CellOccupancyMatrix, GridItem, GridItemOrigin, GridTrack,
     IntrinsicContribution, NamedLineResolver, TrackCounts,
 };
 use util::sum_f64;
@@ -57,6 +57,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     let style = tree.get_grid_container_style(node);
     let direction = style.direction();
     let item_inline_axis = style.grid_item_inline_axis().absolute_axis();
+    let synthesized_baselines = style.grid_synthesized_baselines();
 
     // 1. Compute "available grid space"
     // https://www.w3.org/TR/css-grid-1/#available-grid-space
@@ -392,6 +393,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
         tree,
         AbstractAxis::Inline,
         item_inline_axis,
+        synthesized_baselines.get(AbstractAxis::Inline),
         definite_track_expansion_size.get(AbstractAxis::Inline),
         inner_min_size.get(AbstractAxis::Inline),
         inner_max_size.get(AbstractAxis::Inline),
@@ -431,6 +433,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
         tree,
         AbstractAxis::Block,
         item_inline_axis,
+        synthesized_baselines.get(AbstractAxis::Block),
         definite_track_expansion_size.get(AbstractAxis::Block),
         inner_min_size.get(AbstractAxis::Block),
         inner_max_size.get(AbstractAxis::Block),
@@ -570,6 +573,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             tree,
             AbstractAxis::Inline,
             item_inline_axis,
+            synthesized_baselines.get(AbstractAxis::Inline),
             definite_track_expansion_size.get(AbstractAxis::Inline),
             inner_min_size.get(AbstractAxis::Inline),
             inner_max_size.get(AbstractAxis::Inline),
@@ -652,6 +656,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
                 tree,
                 AbstractAxis::Block,
                 item_inline_axis,
+                synthesized_baselines.get(AbstractAxis::Block),
                 definite_track_expansion_size.get(AbstractAxis::Block),
                 inner_min_size.get(AbstractAxis::Block),
                 inner_max_size.get(AbstractAxis::Block),
@@ -772,7 +777,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
             grid_area,
             item_inline_axis,
             container_alignment_styles,
-            item.baseline_shim,
+            item.baseline_shim_around_box(),
             direction,
             container_border_box.width,
             border,
@@ -930,7 +935,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
 
     // The baselines of the grid container (CSS Grid 2 §10.6): on each axis, the first baseline comes from the items in
     // the first track that has items, the last baseline from the items in the last such track
-    let baselines = container_baselines(&items);
+    let baselines = container_baselines(&items, synthesized_baselines);
 
     // The container's own padding at the end of the content is part of its scrollable
     // overflow region, so it is included in the in-flow content size.
@@ -952,8 +957,8 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
 /// §10.6). The first baseline comes from the items whose span starts at the first track that has items: from the first
 /// of them in grid order that aligns its first baseline in that axis, else from the first of them in grid order. The
 /// last baseline comes from the items whose span ends at the last track that has items, from the last of them. An item
-/// without a baseline has one synthesized from the end edge of its border box.
-fn container_baselines(items: &[GridItem]) -> Line<Point<Option<f32>>> {
+/// without a baseline has one synthesized at `synthesized` in its border box.
+fn container_baselines(items: &[GridItem], synthesized: Size<SynthesizedBaseline>) -> Line<Point<Option<f32>>> {
     let axis_baseline = |axis: AbstractAxis, last: bool| {
         let other = axis.other();
         let edge = |item: &&GridItem| {
@@ -978,7 +983,8 @@ fn container_baselines(items: &[GridItem]) -> Line<Point<Option<f32>>> {
         }?;
         let baselines = if last { candidate.baselines.end } else { candidate.baselines.start };
         let extent = candidate.border_box_size.get(other);
-        Some(candidate.location.get(other) + baselines.get(other).unwrap_or(extent))
+        let baseline = baselines.get(other).unwrap_or(extent * synthesized.get(other).fraction());
+        Some(candidate.location.get(other) + baseline)
     };
     let baselines = |last| Point {
         x: axis_baseline(AbstractAxis::Block, last),

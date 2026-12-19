@@ -33,10 +33,10 @@ pub use self::flex::{
 pub use self::float::{Clear, Float, FloatDirection};
 #[cfg(feature = "grid")]
 pub use self::grid::{
-    GenericGridPlacement, GenericGridTemplateComponent, GenericRepetition, GridAutoFlow, GridAutoRepeatConstraints,
-    GridAutoTracks, GridContainerStyle, GridItemInlineAxis, GridItemStyle, GridPlacement, GridTemplateComponent,
-    GridTemplateRepetition, GridTemplateTracks, MaxTrackSizingFunction, MinTrackSizingFunction, RepetitionCount,
-    TrackSizingFunction,
+    BaselineGroup, GenericGridPlacement, GenericGridTemplateComponent, GenericRepetition, GridAutoFlow,
+    GridAutoRepeatConstraints, GridAutoTracks, GridContainerStyle, GridItemInlineAxis, GridItemStyle, GridPlacement,
+    GridTemplateComponent, GridTemplateRepetition, GridTemplateTracks, MaxTrackSizingFunction, MinTrackSizingFunction,
+    RepetitionCount, SynthesizedBaseline, TrackSizingFunction,
 };
 #[cfg(feature = "grid")]
 pub(crate) use self::grid::{GridAreaAxis, GridAreaEnd};
@@ -656,6 +656,10 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
     /// (CSS Box Alignment 3 §8.1, CSS Grid 2 §9)
     #[cfg(feature = "grid")]
     pub grid_normal_gap: Size<bool>,
+    /// Where an item without a baseline synthesizes one on each axis (`width`: the columns, `height`: the rows), in the
+    /// line order of that axis (CSS Box Alignment 3 §9.1)
+    #[cfg(feature = "grid")]
+    pub grid_synthesized_baselines: Size<SynthesizedBaseline>,
     /// The axes on which the item has an automatic position in a grid lanes container, so that it could take any
     /// start there (CSS Grid 3 §3.4): an item of a subgrid contributes at each start of the span of the subgrid, and
     /// each item of such a subgrid on a subgridded axis contributes to every parent track of that axis (§3.4.1)
@@ -681,6 +685,10 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
     /// (CSS Box Alignment 3 §6.1).
     #[cfg(feature = "grid")]
     pub intrinsic_preferred_size: Size<bool>,
+    /// The baseline-sharing group of the item on each axis (`width`: the columns, `height`: the rows) where its content
+    /// alignment, not its self alignment, aligns its baseline (CSS Box Alignment 3 §5.1)
+    #[cfg(feature = "grid")]
+    pub grid_content_baseline_groups: Size<Option<BaselineGroup>>,
     /// Defines which row in the grid the item should start and end at
     #[cfg(feature = "grid")]
     pub grid_row: Line<GridPlacement<S>>,
@@ -783,11 +791,15 @@ impl<S: CheapCloneStr> Style<S> {
         #[cfg(feature = "grid")]
         grid_normal_gap: Size { width: false, height: false },
         #[cfg(feature = "grid")]
+        grid_synthesized_baselines: Size { width: crate::SynthesizedBaseline::End, height: crate::SynthesizedBaseline::End },
+        #[cfg(feature = "grid")]
         grid_subgrid_any_start_axes: Size { width: false, height: false },
         #[cfg(feature = "grid")]
         grid_subgrid_line_name_repeats: Size { width: None, height: None },
         #[cfg(feature = "grid")]
         intrinsic_preferred_size: Size { width: false, height: false },
+        #[cfg(feature = "grid")]
+        grid_content_baseline_groups: Size { width: None, height: None },
         #[cfg(feature = "grid")]
         grid_row: Line { start: GridPlacement::<S>::Auto, end: GridPlacement::<S>::Auto },
         #[cfg(feature = "grid")]
@@ -1231,6 +1243,10 @@ impl<S: CheapCloneStr> GridContainerStyle for Style<S> {
         self.grid_normal_gap
     }
     #[inline(always)]
+    fn grid_synthesized_baselines(&self) -> Size<SynthesizedBaseline> {
+        self.grid_synthesized_baselines
+    }
+    #[inline(always)]
     fn grid_subgrid_any_start_axes(&self) -> Size<bool> {
         self.grid_subgrid_any_start_axes
     }
@@ -1382,6 +1398,10 @@ impl<T: GridContainerStyle> GridContainerStyle for &'_ T {
         (*self).grid_normal_gap()
     }
     #[inline(always)]
+    fn grid_synthesized_baselines(&self) -> Size<SynthesizedBaseline> {
+        (*self).grid_synthesized_baselines()
+    }
+    #[inline(always)]
     fn grid_subgrid_any_start_axes(&self) -> Size<bool> {
         (*self).grid_subgrid_any_start_axes()
     }
@@ -1418,6 +1438,10 @@ impl<S: CheapCloneStr> GridItemStyle for Style<S> {
         self.intrinsic_preferred_size
     }
     #[inline(always)]
+    fn grid_content_baseline_groups(&self) -> Size<Option<BaselineGroup>> {
+        self.grid_content_baseline_groups
+    }
+    #[inline(always)]
     fn grid_row(&self) -> Line<GridPlacement<S>> {
         // TODO: Investigate eliminating clone
         self.grid_row.clone()
@@ -1442,6 +1466,10 @@ impl<T: GridItemStyle> GridItemStyle for &'_ T {
     #[inline(always)]
     fn intrinsic_preferred_size(&self) -> Size<bool> {
         (*self).intrinsic_preferred_size()
+    }
+    #[inline(always)]
+    fn grid_content_baseline_groups(&self) -> Size<Option<BaselineGroup>> {
+        (*self).grid_content_baseline_groups()
     }
     #[inline(always)]
     fn grid_row(&self) -> Line<GridPlacement<Self::CustomIdent>> {
@@ -1561,11 +1589,15 @@ mod tests {
             #[cfg(feature = "grid")]
             grid_normal_gap: Size { width: false, height: false },
             #[cfg(feature = "grid")]
+            grid_synthesized_baselines: Size { width: crate::SynthesizedBaseline::End, height: crate::SynthesizedBaseline::End },
+            #[cfg(feature = "grid")]
             grid_subgrid_any_start_axes: Size { width: false, height: false },
             #[cfg(feature = "grid")]
             grid_subgrid_line_name_repeats: Size { width: None, height: None },
             #[cfg(feature = "grid")]
             intrinsic_preferred_size: Size { width: false, height: false },
+            #[cfg(feature = "grid")]
+            grid_content_baseline_groups: Size { width: None, height: None },
             #[cfg(feature = "grid")]
             grid_row: Line { start: GridPlacement::Auto, end: GridPlacement::Auto },
             #[cfg(feature = "grid")]
@@ -1652,7 +1684,7 @@ mod tests {
         assert_type_size::<GridTemplateComponent<String>>(56);
         assert_type_size::<GridPlacement<String>>(32);
         assert_type_size::<Line<GridPlacement<String>>>(64);
-        assert_type_size::<Style<String>>(720);
+        assert_type_size::<Style<String>>(728);
 
         // String-type dependent (Arc<str>)
         assert_type_size::<GridTemplateComponent<Arc<str>>>(56);

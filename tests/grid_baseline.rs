@@ -2,6 +2,7 @@
 
 use taffy::prelude::*;
 use taffy::geometry::Point;
+use taffy::style::{BaselineGroup, SynthesizedBaseline};
 use taffy::MeasureOutput;
 
 /// A leaf of `width` by `height` with the self alignment `align_self` and `justify_self`
@@ -100,6 +101,76 @@ fn measured_baselines_align_the_items_of_a_row() {
     assert_eq!(tree.layout(nodes[0]).unwrap().location.y, 8.0);
     assert_eq!(tree.layout(nodes[1]).unwrap().location.y, 0.0);
     assert_eq!(tree.layout(root).unwrap().size.height, 38.0);
+}
+
+#[test]
+fn an_item_without_a_baseline_synthesizes_one_where_the_grid_says() {
+    let lay_out = |synthesized: SynthesizedBaseline| {
+        let mut tree = TaffyTree::<Option<f32>>::new();
+        tree.disable_rounding();
+        let style = Style { align_self: Some(AlignSelf::BASELINE), ..Default::default() };
+        let nodes = [Some(8.0), None].map(|baseline| tree.new_leaf_with_context(style.clone(), baseline).unwrap());
+        let root = tree
+            .new_with_children(
+                Style {
+                    display: Display::Grid,
+                    grid_template_columns: vec![auto(), auto()],
+                    grid_synthesized_baselines: Size { width: synthesized, height: synthesized },
+                    ..Default::default()
+                },
+                &nodes,
+            )
+            .unwrap();
+        tree.compute_layout_with_measure_and_calc(
+            root,
+            Size::MAX_CONTENT,
+            |_, _, baseline, _| MeasureOutput {
+                size: Size { width: 10.0, height: 30.0 },
+                first_baselines: Point { x: None, y: baseline.copied().flatten() },
+                last_baselines: Point::NONE,
+            },
+            |_, _| 0.0,
+        )
+        .unwrap();
+        nodes.map(|node| tree.layout(node).unwrap().location.y)
+    };
+
+    assert_eq!(lay_out(SynthesizedBaseline::Start), [0.0, 8.0]);
+    assert_eq!(lay_out(SynthesizedBaseline::Center), [7.0, 0.0]);
+    assert_eq!(lay_out(SynthesizedBaseline::End), [22.0, 0.0]);
+}
+
+#[test]
+fn content_baseline_alignment_grows_the_row_and_the_stretched_items() {
+    let mut tree = TaffyTree::<f32>::new();
+    tree.disable_rounding();
+    let style = Style {
+        grid_content_baseline_groups: Size { width: None, height: Some(BaselineGroup::First) },
+        ..Default::default()
+    };
+    let nodes = [8.0, 20.0].map(|baseline| tree.new_leaf_with_context(style.clone(), baseline).unwrap());
+    let root = tree
+        .new_with_children(
+            Style { display: Display::Grid, grid_template_columns: vec![auto(), auto()], ..Default::default() },
+            &nodes,
+        )
+        .unwrap();
+    tree.compute_layout_with_measure_and_calc(
+        root,
+        Size::MAX_CONTENT,
+        |inputs, _, baseline, _| MeasureOutput {
+            size: inputs.known_dimensions.unwrap_or(Size { width: 10.0, height: 30.0 }),
+            first_baselines: Point { x: None, y: baseline.copied() },
+            last_baselines: Point::NONE,
+        },
+        |_, _| 0.0,
+    )
+    .unwrap();
+
+    for node in nodes {
+        let layout = tree.layout(node).unwrap();
+        assert_eq!((layout.location.y, layout.size.height), (0.0, 42.0));
+    }
 }
 
 #[test]

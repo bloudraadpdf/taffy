@@ -339,9 +339,11 @@ fn build_style<S: CheapCloneStr>(xnode: roxmltree::Node) -> taffy::Style<S> {
         grid_subgridded_axes: taffy::geometry::Size { width: false, height: false },
         grid_subgrid_reversed_axes: taffy::geometry::Size { width: false, height: false },
         grid_normal_gap: taffy::geometry::Size { width: false, height: false },
+        grid_synthesized_baselines: Default::default(),
         grid_subgrid_any_start_axes: taffy::geometry::Size { width: false, height: false },
         grid_subgrid_line_name_repeats: taffy::geometry::Size { width: None, height: None },
         intrinsic_preferred_size: taffy::geometry::Size { width: false, height: false },
+        grid_content_baseline_groups: taffy::geometry::Size { width: None, height: None },
 
         grid_template_rows: grid_template_rows.tracks,
         grid_template_row_names: grid_template_rows.line_names,

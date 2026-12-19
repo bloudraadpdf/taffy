@@ -32,6 +32,43 @@ impl GridItemInlineAxis {
     }
 }
 
+/// Where an item without a baseline on an axis of its grid synthesizes one, between the edges of its border box in the
+/// line order of that axis (CSS Box Alignment 3 §9.1): the alphabetic baseline at the line-under edge, the central
+/// baseline halfway
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum SynthesizedBaseline {
+    /// At the start edge
+    Start,
+    /// Halfway between the edges
+    Center,
+    /// At the end edge
+    #[default]
+    End,
+}
+
+impl SynthesizedBaseline {
+    /// The offset of the baseline from the start edge of a border box, as a fraction of the extent of the box
+    #[inline(always)]
+    pub const fn fraction(self) -> f32 {
+        match self {
+            Self::Start => 0.0,
+            Self::Center => 0.5,
+            Self::End => 1.0,
+        }
+    }
+}
+
+/// The baseline-sharing group of a baseline-aligned grid item on one axis (CSS Box Alignment 3 §9.3)
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub enum BaselineGroup {
+    /// The item aligns its first baseline with the items whose span starts at the same track
+    First,
+    /// The item aligns its last baseline with the items whose span ends at the same track
+    Last,
+}
+
 #[cfg(feature = "parse")]
 use crate::util::parse::{
     from_str_from_css, parse_css_str_entirely, CssParseResult, FromCss, ParseError, Parser, Token,
@@ -293,6 +330,12 @@ pub trait GridContainerStyle: CoreStyle {
         Style::<Self::CustomIdent>::DEFAULT.grid_normal_gap
     }
 
+    /// Where an item without a baseline synthesizes one on each axis (`width`: the columns, `height`: the rows)
+    #[inline(always)]
+    fn grid_synthesized_baselines(&self) -> Size<SynthesizedBaseline> {
+        Style::<Self::CustomIdent>::DEFAULT.grid_synthesized_baselines
+    }
+
     /// The axes on which the item has an automatic position in a grid lanes container, so that it could take any
     /// start there (CSS Grid 3 §3.4): an item of a subgrid contributes at each start of the span of the subgrid, and
     /// each item of such a subgrid on a subgridded axis contributes to every parent track of that axis (§3.4.1)
@@ -386,6 +429,13 @@ pub trait GridItemStyle: CoreStyle {
     #[inline(always)]
     fn justify_self(&self) -> Option<AlignSelf> {
         Style::<Self::CustomIdent>::DEFAULT.justify_self
+    }
+    /// The baseline-sharing group of the item on each axis (`width`: the columns, `height`: the rows) where its
+    /// content alignment, not its self alignment, aligns its baseline: the item takes the space as padding
+    /// (CSS Box Alignment 3 §5.1)
+    #[inline(always)]
+    fn grid_content_baseline_groups(&self) -> Size<Option<BaselineGroup>> {
+        Style::<Self::CustomIdent>::DEFAULT.grid_content_baseline_groups
     }
 
     /// Get a grid item's row or column placement depending on the axis passed

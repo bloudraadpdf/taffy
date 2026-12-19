@@ -5,7 +5,9 @@ use crate::compute::grid::util::{sum_f64, sum_f64_option};
 use crate::compute::grid::OriginZeroLine;
 use crate::geometry::{AbsoluteAxis, AbstractAxis};
 use crate::geometry::{Line, Point, Rect, Size};
-use crate::style::{AlignItems, AlignItemsKeyword, AlignSelf, AvailableSpace, Dimension, LengthPercentageAuto, Overflow};
+use crate::style::{
+    AlignItems, AlignItemsKeyword, AlignSelf, AvailableSpace, BaselineGroup, Dimension, LengthPercentageAuto, Overflow,
+};
 use crate::tree::{
     InlinePercentageBasis, LayoutInput, LayoutPartialTree, LayoutPartialTreeExt, NodeId, RunMode, SizingMode,
 };
@@ -71,15 +73,6 @@ pub(in crate::compute::grid) enum GridItemOrigin {
     SubgridEdge,
 }
 
-/// The baseline-sharing group of a baseline-aligned item on one axis (CSS Box Alignment 3 §9.3)
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::compute::grid) enum BaselineGroup {
-    /// The item aligns its first baseline with the items whose span starts at the same track
-    First,
-    /// The item aligns its last baseline with the items whose span ends at the same track
-    Last,
-}
-
 /// Represents a single grid item
 #[derive(Debug, Clone)]
 pub(in super::super) struct GridItem {
@@ -135,6 +128,8 @@ pub(in super::super) struct GridItem {
     pub align_self: AlignSelf,
     /// The item's justify_self property, or the parent's justify_items property is not set
     pub justify_self: AlignSelf,
+    /// The groups of the item whose baseline alignment pads its content (CSS Box Alignment 3 §5.1)
+    pub content_baseline_groups: Size<Option<BaselineGroup>>,
     /// The extra margins of the baseline-aligned item that align its baseline with the baselines of its
     /// baseline-sharing group: at the start of an axis for a first baseline, at the end for a last baseline (CSS Grid 2
     /// §12.5 step 1)
@@ -206,6 +201,7 @@ impl GridItem {
             standalone_area: Size { width: None, height: None },
             align_self: style.align_self().unwrap_or(parent_align_items),
             justify_self: style.justify_self().unwrap_or(parent_justify_items),
+            content_baseline_groups: style.grid_content_baseline_groups(),
             baseline_shim: Rect::ZERO,
             row_indexes: Line { start: 0, end: 0 }, // Properly initialised later
             column_indexes: Line { start: 0, end: 0 }, // Properly initialised later
@@ -255,9 +251,14 @@ impl GridItem {
         }
     }
 
-    /// The baseline-sharing group of the item on `axis`, when it has baseline alignment there: `justify-self` on the
-    /// columns, `align-self` on the rows
+    /// The baseline-sharing group of the item on `axis`, when it aligns its box or its content by a baseline there
     pub fn baseline_group(&self, axis: AbstractAxis) -> Option<BaselineGroup> {
+        self.self_baseline_group(axis).or_else(|| self.content_baseline_groups.get(axis))
+    }
+
+    /// The baseline-sharing group of the item on `axis`, when its box has baseline alignment there: `justify-self` on
+    /// the columns, `align-self` on the rows
+    pub fn self_baseline_group(&self, axis: AbstractAxis) -> Option<BaselineGroup> {
         let alignment = match axis {
             AbstractAxis::Inline => self.justify_self,
             AbstractAxis::Block => self.align_self,
@@ -267,6 +268,19 @@ impl GridItem {
             AlignItemsKeyword::LastBaseline => Some(BaselineGroup::Last),
             _ => None,
         }
+    }
+
+    /// The part of the baseline shim that is a margin of the item. The shim of content alignment is padding inside its
+    /// border box (CSS Box Alignment 3 §5.1).
+    pub fn baseline_shim_around_box(&self) -> Rect<f32> {
+        let mut shim = self.baseline_shim;
+        if self.self_baseline_group(AbstractAxis::Inline).is_none() {
+            (shim.left, shim.right) = (0.0, 0.0);
+        }
+        if self.self_baseline_group(AbstractAxis::Block).is_none() {
+            (shim.top, shim.bottom) = (0.0, 0.0);
+        }
+        shim
     }
 
     /// Shows if the size of the item on `axis` depends on the size of a track that its content sizes: a percentage
