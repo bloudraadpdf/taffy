@@ -189,12 +189,8 @@ pub(super) fn align_and_position_item(
         style.margin().map(|margin| margin.resolve_to_option(item_inline_size, |val, basis| tree.calc(val, basis)));
 
     let grid_area_minus_item_margins_size = Size {
-        width: grid_area_size.width.maybe_sub(margin.left).maybe_sub(margin.right)
-            - baseline_shim.left
-            - baseline_shim.right,
-        height: grid_area_size.height.maybe_sub(margin.top).maybe_sub(margin.bottom)
-            - baseline_shim.top
-            - baseline_shim.bottom,
+        width: grid_area_size.width.maybe_sub(margin.left).maybe_sub(margin.right),
+        height: grid_area_size.height.maybe_sub(margin.top).maybe_sub(margin.bottom),
     };
 
     // If node is absolutely positioned and width is not set explicitly, then deduce it
@@ -265,11 +261,9 @@ pub(super) fn align_and_position_item(
                 known_dimensions,
                 parent_size: grid_area_size.map(Option::Some),
                 inline_percentage_basis: InlinePercentageBasis::Explicit(edge_basis),
-                available_space: Size {
-                    width: grid_area_size.width - baseline_shim.left - baseline_shim.right,
-                    height: grid_area_size.height - baseline_shim.top - baseline_shim.bottom,
-                }
-                .map(AvailableSpace::Definite),
+                // The baseline shims change the contributions and the position of the item, not its available space
+                // (CSS Grid 2 §12.5 step 1)
+                available_space: grid_area_size.map(AvailableSpace::Definite),
                 sizing_mode: SizingMode::InherentSize,
                 axis: RequestedAxis::Both,
                 run_mode,
