@@ -675,36 +675,6 @@ impl<S: CheapCloneStr> core::str::FromStr for GridPlacement<S> {
     }
 }
 
-impl<S: CheapCloneStr> GridPlacement<S> {
-    /// Apply a mapping function if the [`GridPlacement`] is a `Line`. Otherwise return `self` unmodified.
-    pub fn into_origin_zero_placement_ignoring_named(&self, explicit_track_count: u16) -> OriginZeroGridPlacement {
-        match self {
-            Self::Auto => OriginZeroGridPlacement::Auto,
-            // Spans are clamped to the maximum track limit
-            // https://www.w3.org/TR/css-grid-1/#overlarge-grids
-            Self::Span(span) => OriginZeroGridPlacement::Span(min(*span, MAX_GRID_TRACKS)),
-            // Grid line zero is an invalid index, so it gets treated as Auto
-            // See: https://developer.mozilla.org/en-US/docs/Web/CSS/grid-row-start#values
-            Self::Line(line) => match line.as_i16() {
-                0 => OriginZeroGridPlacement::Auto,
-                _ => OriginZeroGridPlacement::Line(line.into_origin_zero_line(explicit_track_count)),
-            },
-            Self::NamedLine(_, _) => OriginZeroGridPlacement::Auto,
-            Self::NamedSpan(_, _) => OriginZeroGridPlacement::Auto,
-        }
-    }
-}
-
-impl<S: CheapCloneStr> Line<GridPlacement<S>> {
-    /// Apply a mapping function if the [`GridPlacement`] is a `Line`. Otherwise return `self` unmodified.
-    pub fn into_origin_zero_ignoring_named(&self, explicit_track_count: u16) -> Line<OriginZeroGridPlacement> {
-        Line {
-            start: self.start.into_origin_zero_placement_ignoring_named(explicit_track_count),
-            end: self.end.into_origin_zero_placement_ignoring_named(explicit_track_count),
-        }
-    }
-}
-
 impl NonNamedGridPlacement {
     /// Apply a mapping function if the [`GridPlacement`] is a `Track`. Otherwise return `self` unmodified.
     pub fn into_origin_zero_placement(

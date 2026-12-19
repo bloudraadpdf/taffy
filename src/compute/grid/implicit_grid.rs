@@ -1,11 +1,12 @@
 //! This module is not required for spec compliance, but is used as a performance optimisation
 //! to reduce the number of allocations required when creating a grid.
 use crate::geometry::Line;
-use crate::style::{GenericGridPlacement, GridPlacement};
-use crate::{CheapCloneStr, Direction, GridItemStyle};
+use crate::style::{GenericGridPlacement, NonNamedGridPlacement};
+use crate::{Direction, GridItemStyle};
 use core::cmp::{max, min};
 
 use super::types::TrackCounts;
+use super::NamedLineResolver;
 use super::{OriginZeroLine, MAX_OZ_LINE, MIN_OZ_LINE};
 
 /// Estimate the number of rows and columns in the grid
@@ -20,12 +21,13 @@ pub(crate) fn compute_grid_size_estimate<'a, S: GridItemStyle + 'a>(
     explicit_col_count: u16,
     explicit_row_count: u16,
     direction: Direction,
+    names: &NamedLineResolver<S::CustomIdent>,
     child_styles_iter: impl Iterator<Item = S>,
 ) -> (TrackCounts, TrackCounts) {
     // Iterate over children, producing an estimate of the min and max grid lines (in origin-zero coordinates where)
     // along with the span of each item
     let (col_min, col_max, col_max_span, row_min, row_max, row_max_span) =
-        get_known_child_positions(child_styles_iter, explicit_col_count, explicit_row_count, direction);
+        get_known_child_positions(child_styles_iter, names, explicit_col_count, explicit_row_count, direction);
 
     // Compute *track* count estimates for each axis from:
     //   - The explicit track counts
@@ -64,6 +66,7 @@ pub(crate) fn compute_grid_size_estimate<'a, S: GridItemStyle + 'a>(
 /// The span is measured in tracks spanned
 fn get_known_child_positions<'a, S: GridItemStyle + 'a>(
     children_iter: impl Iterator<Item = S>,
+    names: &NamedLineResolver<S::CustomIdent>,
     explicit_col_count: u16,
     explicit_row_count: u16,
     direction: Direction,
@@ -71,15 +74,14 @@ fn get_known_child_positions<'a, S: GridItemStyle + 'a>(
     let (mut col_min, mut col_max, mut col_max_span) = (OriginZeroLine(0), OriginZeroLine(0), 0);
     let (mut row_min, mut row_max, mut row_max_span) = (OriginZeroLine(0), OriginZeroLine(0), 0);
     children_iter.for_each(|child_style| {
-        let col_line = child_style.grid_column();
-        let row_line = child_style.grid_row();
+        let col_line = names.resolve_column_names(&child_style.grid_column());
+        let row_line = names.resolve_row_names(&child_style.grid_row());
 
         // Note: that the children reference the lines in between (and around) the tracks not tracks themselves,
         // and thus we must subtract 1 to get an accurate estimate of the number of tracks
         let (mut child_col_min, mut child_col_max, child_col_span) =
-            child_min_line_max_line_span::<S::CustomIdent>(col_line, explicit_col_count);
-        let (child_row_min, child_row_max, child_row_span) =
-            child_min_line_max_line_span::<S::CustomIdent>(row_line, explicit_row_count);
+            child_min_line_max_line_span(col_line, explicit_col_count);
+        let (child_row_min, child_row_max, child_row_span) = child_min_line_max_line_span(row_line, explicit_row_count);
 
         // Placement mirrors horizontal spans in RTL, so mirror known column line bounds here
         // to keep implicit-grid pre-sizing consistent with actual placement.
@@ -107,8 +109,8 @@ fn get_known_child_positions<'a, S: GridItemStyle + 'a>(
 ///
 /// Values are returned in origin-zero coordinates
 #[inline]
-fn child_min_line_max_line_span<S: CheapCloneStr>(
-    line: Line<GridPlacement<S>>,
+fn child_min_line_max_line_span(
+    line: Line<NonNamedGridPlacement>,
     explicit_track_count: u16,
 ) -> (OriginZeroLine, OriginZeroLine, u16) {
     use GenericGridPlacement::*;
@@ -120,8 +122,7 @@ fn child_min_line_max_line_span<S: CheapCloneStr>(
     // D. If the placement contains only a span for a named line, replace it with a span of 1.
 
     // Convert line into origin-zero coordinates before attempting to analyze
-    // We ignore named lines here as they are accounted for separately
-    let oz_line = line.into_origin_zero_ignoring_named(explicit_track_count);
+    let oz_line = line.into_origin_zero(explicit_track_count);
 
     let min = match (oz_line.start, oz_line.end) {
         // Both tracks specified
@@ -191,15 +192,18 @@ fn child_min_line_max_line_span<S: CheapCloneStr>(
 #[cfg(test)]
 mod tests {
     mod test_child_min_max_line {
-        type S = String;
         use super::super::child_min_line_max_line_span;
         use super::super::OriginZeroLine;
         use crate::geometry::Line;
-        use crate::style_helpers::*;
+        use crate::style::NonNamedGridPlacement;
+
+        fn placement(start: i16, span: u16) -> Line<NonNamedGridPlacement> {
+            Line { start: NonNamedGridPlacement::Line(start.into()), end: NonNamedGridPlacement::Span(span) }
+        }
 
         #[test]
         fn child_min_max_line_auto() {
-            let (min_col, max_col, span) = child_min_line_max_line_span::<S>(Line { start: line(5), end: span(6) }, 6);
+            let (min_col, max_col, span) = child_min_line_max_line_span(placement(5, 6), 6);
             assert_eq!(min_col, OriginZeroLine(4));
             assert_eq!(max_col, OriginZeroLine(10));
             assert_eq!(span, 1);
@@ -207,7 +211,7 @@ mod tests {
 
         #[test]
         fn child_min_max_line_negative_track() {
-            let (min_col, max_col, span) = child_min_line_max_line_span::<S>(Line { start: line(-5), end: span(3) }, 6);
+            let (min_col, max_col, span) = child_min_line_max_line_span(placement(-5, 3), 6);
             assert_eq!(min_col, OriginZeroLine(2));
             assert_eq!(max_col, OriginZeroLine(5));
             assert_eq!(span, 1);
@@ -217,8 +221,17 @@ mod tests {
     mod test_initial_grid_sizing {
         use super::super::compute_grid_size_estimate;
         use crate::compute::grid::util::test_helpers::*;
+        use crate::compute::grid::NamedLineResolver;
         use crate::style_helpers::*;
-        use crate::Direction;
+        use crate::sys::DefaultCheapStr;
+        use crate::{Direction, Style};
+
+        fn names(columns: u16, rows: u16) -> NamedLineResolver<DefaultCheapStr> {
+            let mut names = NamedLineResolver::new(&Style::DEFAULT, 0, 0);
+            names.set_explicit_column_count(columns);
+            names.set_explicit_row_count(rows);
+            names
+        }
 
         #[test]
         fn explicit_grid_sizing_with_children() {
@@ -229,7 +242,13 @@ mod tests {
                 (line(-4), auto(), line(-2), auto()).into_grid_child(),
             ];
             let (inline, block) =
-                compute_grid_size_estimate(explicit_col_count, explicit_row_count, Direction::Ltr, child_styles.iter());
+                compute_grid_size_estimate(
+                    explicit_col_count,
+                    explicit_row_count,
+                    Direction::Ltr,
+                    &names(explicit_col_count, explicit_row_count),
+                    child_styles.iter(),
+                );
             assert_eq!(inline.negative_implicit, 0);
             assert_eq!(inline.explicit, explicit_col_count);
             assert_eq!(inline.positive_implicit, 0);
@@ -247,7 +266,13 @@ mod tests {
                 (line(4), auto(), line(3), auto()).into_grid_child(),
             ];
             let (inline, block) =
-                compute_grid_size_estimate(explicit_col_count, explicit_row_count, Direction::Ltr, child_styles.iter());
+                compute_grid_size_estimate(
+                    explicit_col_count,
+                    explicit_row_count,
+                    Direction::Ltr,
+                    &names(explicit_col_count, explicit_row_count),
+                    child_styles.iter(),
+                );
             assert_eq!(inline.negative_implicit, 1);
             assert_eq!(inline.explicit, explicit_col_count);
             assert_eq!(inline.positive_implicit, 0);
@@ -260,7 +285,7 @@ mod tests {
         fn automatic_start_before_first_line_does_not_create_a_trailing_track() {
             let child_styles = [(auto(), line(1), auto(), line(1)).into_grid_child()];
             for direction in [Direction::Ltr, Direction::Rtl] {
-                let (columns, rows) = compute_grid_size_estimate(0, 0, direction, child_styles.iter());
+                let (columns, rows) = compute_grid_size_estimate(0, 0, direction, &names(0, 0), child_styles.iter());
                 assert_eq!(columns.explicit, 0);
                 assert_eq!(rows.explicit, 0);
                 assert_eq!(rows.negative_implicit, 1);

@@ -284,23 +284,14 @@ impl<S: CheapCloneStr> NamedLineResolver<S> {
         line: &Line<GridPlacement<S>>,
         axis: GridAreaAxis,
     ) -> Line<NonNamedGridPlacement> {
-        let start_holder;
-        let start_line_resolved = if let GridPlacement::NamedLine(name, idx) = &line.start {
-            start_holder =
-                GridPlacement::Line(self.find_line_index(name, *idx as i32, axis, GridAreaEnd::Start, &|lines| lines));
-            &start_holder
-        } else {
-            &line.start
+        let line_of = |placement: &GridPlacement<S>, end| match placement {
+            GridPlacement::NamedLine(name, index) => {
+                GridPlacement::Line(self.find_line(name, i32::from(*index), axis, end, None))
+            }
+            placement => placement.clone(),
         };
-
-        let end_holder;
-        let end_line_resolved = if let GridPlacement::NamedLine(name, idx) = &line.end {
-            end_holder =
-                GridPlacement::Line(self.find_line_index(name, *idx as i32, axis, GridAreaEnd::End, &|lines| lines));
-            &end_holder
-        } else {
-            &line.end
-        };
+        let start = line_of(&line.start, GridAreaEnd::Start);
+        let end = line_of(&line.end, GridAreaEnd::End);
 
         // If both the *-start and *-end values of its grid-placement properties specify a line, its grid span is implicit.
         // If it has an explicit span value, its grid span is explicit.
@@ -309,40 +300,17 @@ impl<S: CheapCloneStr> NamedLineResolver<S> {
         //   - otherwise its grid span is 1.
         //
         // <https://drafts.csswg.org/css-grid-2/#grid-span>
-        match (&start_line_resolved, &end_line_resolved) {
-            (GridPlacement::Line(start_line), GridPlacement::NamedSpan(name, idx)) => {
-                let explicit_track_count = match axis {
-                    GridAreaAxis::Row => self.explicit_row_count as i32,
-                    GridAreaAxis::Column => self.explicit_column_count as i32,
-                };
-                let normalized_start_line = if start_line.as_i16() > 0 {
-                    start_line.as_i16() as u32
-                } else {
-                    (explicit_track_count + 1 + start_line.as_i16() as i32).max(0) as u32
-                };
-                let end_line = self.find_line_index(name, *idx as i32, axis, GridAreaEnd::End, &|lines| {
-                    let point = lines.partition_point(|line| *line <= normalized_start_line);
-                    &lines[point..]
-                });
-                Line { start: NonNamedGridPlacement::Line(*start_line), end: NonNamedGridPlacement::Line(end_line) }
+        match (&start, &end) {
+            (GridPlacement::Line(start), GridPlacement::NamedSpan(name, count)) => {
+                let count = i32::from((*count).max(1));
+                let end = self.find_line(name, count, axis, GridAreaEnd::End, Some(*start));
+                Line { start: NonNamedGridPlacement::Line(*start), end: NonNamedGridPlacement::Line(end) }
             }
-            (GridPlacement::NamedSpan(name, idx), GridPlacement::Line(end_line)) => {
-                let explicit_track_count = match axis {
-                    GridAreaAxis::Row => self.explicit_row_count as i32,
-                    GridAreaAxis::Column => self.explicit_column_count as i32,
-                };
-                let normalized_end_line = if end_line.as_i16() > 0 {
-                    end_line.as_i16() as u32
-                } else {
-                    (explicit_track_count + 1 + end_line.as_i16() as i32).max(0) as u32
-                };
-                // A span at the start counts back from the end line, to the first line (CSS Grid 2 §8.3.1)
-                let count = -i32::from((*idx).max(1));
-                let start_line = self.find_line_index(name, count, axis, GridAreaEnd::Start, &|lines| {
-                    let point = lines.partition_point(|line| *line < normalized_end_line);
-                    &lines[..point]
-                });
-                Line { start: NonNamedGridPlacement::Line(start_line), end: NonNamedGridPlacement::Line(*end_line) }
+            // A span at the start counts back from the end line, to the first line (CSS Grid 2 §8.3.1)
+            (GridPlacement::NamedSpan(name, count), GridPlacement::Line(end)) => {
+                let count = -i32::from((*count).max(1));
+                let start = self.find_line(name, count, axis, GridAreaEnd::Start, Some(*end));
+                Line { start: NonNamedGridPlacement::Line(start), end: NonNamedGridPlacement::Line(*end) }
             }
             (start, end) => Line {
                 start: match start {
@@ -363,54 +331,58 @@ impl<S: CheapCloneStr> NamedLineResolver<S> {
         }
     }
 
-    /// Resolve the grid line for a named grid line or span
-    fn find_line_index(
+    /// The line that `index` counts in the lines with the name `name` after the line `from`, or before it when `index`
+    /// is negative. Without `from`, it counts all the lines of the explicit grid. When it does not have enough such
+    /// lines, each implicit line on the side of the explicit grid in the direction of the search has the name
+    /// (CSS Grid 2 §8.3).
+    fn find_line(
         &self,
         name: &S,
-        idx: i32,
+        index: i32,
         axis: GridAreaAxis,
         end: GridAreaEnd,
-        filter_lines: &dyn Fn(&[u32]) -> &[u32],
+        from: Option<GridLine>,
     ) -> GridLine {
         let name = name.as_ref();
-        let explicit_track_count = match axis {
-            GridAreaAxis::Row => self.explicit_row_count as i32,
-            GridAreaAxis::Column => self.explicit_column_count as i32,
+        let (track_count, line_lookup) = match axis {
+            GridAreaAxis::Row => (self.explicit_row_count, &self.row_lines),
+            GridAreaAxis::Column => (self.explicit_column_count, &self.column_lines),
         };
-
-        // The `idx`th line of `lines`, from the end when `idx` is negative. Without enough such lines, each implicit
-        // line on the side of the explicit grid in the direction of the search has the name (CSS Grid 2 §8.3): the
-        // count goes on past the last line when `idx` is positive, and before the first line when it is negative.
-        fn get_line(lines: &[u32], explicit_track_count: i32, idx: i32) -> i16 {
-            let abs_idx = idx.unsigned_abs() as usize;
-            let line = if abs_idx <= lines.len() {
-                if idx > 0 {
-                    lines[abs_idx - 1] as i64
-                } else {
-                    lines[lines.len() - abs_idx] as i64
-                }
-            } else {
-                let past_explicit_grid = explicit_track_count as i64 + 1 + (abs_idx - lines.len()) as i64;
-                past_explicit_grid * idx.signum() as i64
-            };
-            line.clamp(i16::MIN as i64, i16::MAX as i64) as i16
-        }
-
         // A `<custom-ident>` alone (an index of 0) first matches the edge of a named area: the first line named
         // `<custom-ident>-start` or `<custom-ident>-end`, else the first line of its name (CSS Grid 2 §8.3). With an
-        // index, the lines of its name count first. A name that no line has names each implicit line on the side of
-        // the search.
-        let line_lookup = match axis {
-            GridAreaAxis::Row => &self.row_lines,
-            GridAreaAxis::Column => &self.column_lines,
-        };
+        // index, the lines of its name count first.
         let edge_name = match end {
             GridAreaEnd::Start => format!("{name}-start"),
             GridAreaEnd::End => format!("{name}-end"),
         };
         let (named, edge) = (line_lookup.get(name), line_lookup.get(&*edge_name));
-        let (lines, idx) = if idx == 0 { (edge.or(named), 1) } else { (named.or(edge), idx) };
-        GridLine::from(get_line(lines.map_or(&[][..], |lines| filter_lines(lines)), explicit_track_count, idx))
+        let (lines, index) = if index == 0 { (edge.or(named), 1) } else { (named.or(edge), index) };
+        let lines = lines.map_or(&[][..], |lines| lines);
+
+        // The lines have numbers from 1 at the start of the explicit grid: the implicit lines before it have 0 and less.
+        let last_line = i64::from(track_count) + 1;
+        let from = from.map(|line| match i64::from(line.as_i16()) {
+            line if line < 0 => last_line + 1 + line,
+            line => line,
+        });
+        let count = index.unsigned_abs() as usize;
+        let number = if index > 0 {
+            let from = from.unwrap_or(i64::MIN);
+            let after = &lines[lines.partition_point(|line| i64::from(*line) <= from)..];
+            match after.get(count - 1) {
+                Some(line) => i64::from(*line),
+                None => from.max(last_line) + (count - after.len()) as i64,
+            }
+        } else {
+            let from = from.unwrap_or(i64::MAX);
+            let before = &lines[..lines.partition_point(|line| i64::from(*line) < from)];
+            match before.len().checked_sub(count) {
+                Some(line) => i64::from(before[line]),
+                None => from.min(1) - (count - before.len()) as i64,
+            }
+        };
+        let line = if number > 0 { number } else { number - last_line - 1 };
+        GridLine::from(line.clamp(i64::from(i16::MIN), i64::from(i16::MAX)) as i16)
     }
 
     /// Adds `names`, the names of the lines of `axis` that a subgrid takes from its parent grid, from its first line
@@ -630,6 +602,24 @@ mod tests {
         assert_eq!(start(2), 2);
         // The third line named `b` is the implicit line before line 1: line -6, with line -1 the last line
         assert_eq!(start(3), -6);
+    }
+
+    #[test]
+    fn a_named_span_without_enough_lines_counts_the_implicit_lines_from_the_other_line() {
+        let resolver = resolver(2);
+        let name = || DefaultCheapStr::from("missing");
+        let lines = |start, end| {
+            let resolved = resolver.resolve_column_names(&Line { start, end }).into_origin_zero(2);
+            let lines = resolved.resolve_definite_grid_lines();
+            (lines.start.0, lines.end.0)
+        };
+        let (line, span) = (|index| GridPlacement::NamedLine(name(), index), || GridPlacement::NamedSpan(name(), 2));
+
+        assert_eq!(lines(line(1), span()), (3, 5));
+        assert_eq!(lines(line(-1), span()), (-1, 4));
+        assert_eq!(lines(span(), line(1)), (-2, 3));
+        assert_eq!(lines(span(), line(-1)), (-3, -1));
+        assert_eq!(lines(GridPlacement::Line(GridLine::from(-1)), span()), (2, 4));
     }
 
     #[test]

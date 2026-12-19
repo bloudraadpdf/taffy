@@ -321,6 +321,7 @@ fn subgrid_items<Tree: LayoutGridContainer>(
         column_count,
         row_count,
         style.direction(),
+        &resolver,
         in_flow_children().map(|(_, _, style)| style),
     );
     let mut occupancy = CellOccupancyMatrix::with_track_counts(column_estimate, row_estimate);

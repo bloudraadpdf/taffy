@@ -685,14 +685,19 @@ mod tests {
             // Setup test
             let children_iter = || children.iter().map(|(index, style, _)| (*index, NodeId::from(*index), style));
             let child_styles_iter = children.iter().map(|(_, style, _)| style);
-            let estimated_sizes =
-                compute_grid_size_estimate(explicit_col_count, explicit_row_count, Direction::Ltr, child_styles_iter);
-            let mut items = Vec::new();
-            let mut cell_occupancy_matrix =
-                CellOccupancyMatrix::with_track_counts(estimated_sizes.0, estimated_sizes.1);
             let mut name_resolver = NamedLineResolver::new(&Style::DEFAULT, 0, 0);
             name_resolver.set_explicit_column_count(explicit_col_count);
             name_resolver.set_explicit_row_count(explicit_row_count);
+            let estimated_sizes = compute_grid_size_estimate(
+                explicit_col_count,
+                explicit_row_count,
+                Direction::Ltr,
+                &name_resolver,
+                child_styles_iter,
+            );
+            let mut items = Vec::new();
+            let mut cell_occupancy_matrix =
+                CellOccupancyMatrix::with_track_counts(estimated_sizes.0, estimated_sizes.1);
 
             // Run placement algorithm
             place_grid_items(
@@ -924,18 +929,19 @@ mod tests {
             let explicit_row_count = 0;
             let style = (line(-19_005), auto(), auto(), auto()).into_grid_child();
             let children = [(0, style)];
+            let mut name_resolver = NamedLineResolver::new(&Style::DEFAULT, 0, 0);
+            name_resolver.set_explicit_column_count(explicit_col_count);
+            name_resolver.set_explicit_row_count(explicit_row_count);
             let estimated_sizes = compute_grid_size_estimate(
                 explicit_col_count,
                 explicit_row_count,
                 Direction::Rtl,
+                &name_resolver,
                 children.iter().map(|(_, style)| style),
             );
             let mut items = Vec::new();
             let mut cell_occupancy_matrix =
                 CellOccupancyMatrix::with_track_counts(estimated_sizes.0, estimated_sizes.1);
-            let mut name_resolver = NamedLineResolver::new(&Style::DEFAULT, 0, 0);
-            name_resolver.set_explicit_column_count(explicit_col_count);
-            name_resolver.set_explicit_row_count(explicit_row_count);
             place_grid_items(
                 &mut cell_occupancy_matrix,
                 &mut items,
