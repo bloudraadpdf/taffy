@@ -241,14 +241,13 @@ mod tests {
                 (line(1), span(2), line(2), auto()).into_grid_child(),
                 (line(-4), auto(), line(-2), auto()).into_grid_child(),
             ];
-            let (inline, block) =
-                compute_grid_size_estimate(
-                    explicit_col_count,
-                    explicit_row_count,
-                    Direction::Ltr,
-                    &names(explicit_col_count, explicit_row_count),
-                    child_styles.iter(),
-                );
+            let (inline, block) = compute_grid_size_estimate(
+                explicit_col_count,
+                explicit_row_count,
+                Direction::Ltr,
+                &names(explicit_col_count, explicit_row_count),
+                child_styles.iter(),
+            );
             assert_eq!(inline.negative_implicit, 0);
             assert_eq!(inline.explicit, explicit_col_count);
             assert_eq!(inline.positive_implicit, 0);
@@ -265,14 +264,13 @@ mod tests {
                 (line(-6), span(2), line(-8), auto()).into_grid_child(),
                 (line(4), auto(), line(3), auto()).into_grid_child(),
             ];
-            let (inline, block) =
-                compute_grid_size_estimate(
-                    explicit_col_count,
-                    explicit_row_count,
-                    Direction::Ltr,
-                    &names(explicit_col_count, explicit_row_count),
-                    child_styles.iter(),
-                );
+            let (inline, block) = compute_grid_size_estimate(
+                explicit_col_count,
+                explicit_row_count,
+                Direction::Ltr,
+                &names(explicit_col_count, explicit_row_count),
+                child_styles.iter(),
+            );
             assert_eq!(inline.negative_implicit, 1);
             assert_eq!(inline.explicit, explicit_col_count);
             assert_eq!(inline.positive_implicit, 0);
