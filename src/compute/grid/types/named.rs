@@ -350,13 +350,13 @@ impl<S: CheapCloneStr> NamedLineResolver<S> {
         };
         // A `<custom-ident>` alone (an index of 0) first matches the edge of a named area: the first line named
         // `<custom-ident>-start` or `<custom-ident>-end`, else the first line of its name (CSS Grid 2 §8.3). With an
-        // index, the lines of its name count first.
+        // index, only the lines with its name count.
         let edge_name = match end {
             GridAreaEnd::Start => format!("{name}-start"),
             GridAreaEnd::End => format!("{name}-end"),
         };
         let (named, edge) = (line_lookup.get(name), line_lookup.get(&*edge_name));
-        let (lines, index) = if index == 0 { (edge.or(named), 1) } else { (named.or(edge), index) };
+        let (lines, index) = if index == 0 { (edge.or(named), 1) } else { (named, index) };
         let lines = lines.map_or(&[][..], |lines| lines);
 
         // The lines have numbers from 1 at the start of the explicit grid: the implicit lines before it have 0 and less.
@@ -620,6 +620,24 @@ mod tests {
         assert_eq!(lines(span(), line(1)), (-2, 3));
         assert_eq!(lines(span(), line(-1)), (-3, -1));
         assert_eq!(lines(GridPlacement::Line(GridLine::from(-1)), span()), (2, 4));
+    }
+
+    /// A name with an index counts only the lines with that name. A name alone first matches the edge of an area (CSS
+    /// Grid 2 §8.3)
+    #[test]
+    fn a_name_with_an_index_does_not_match_the_edge_of_an_area() {
+        let style = Style::<DefaultCheapStr> {
+            grid_template_column_names: vec![vec![DefaultCheapStr::from("a-start")]],
+            ..Style::DEFAULT
+        };
+        let mut resolver = NamedLineResolver::new(&style, 0, 0);
+        resolver.set_explicit_column_count(3);
+        let line = |index| {
+            resolved_start_line(&resolver, GridPlacement::NamedLine(DefaultCheapStr::from("a"), index))
+        };
+
+        assert_eq!(line(0), 1);
+        assert_eq!(line(1), 5);
     }
 
     #[test]
