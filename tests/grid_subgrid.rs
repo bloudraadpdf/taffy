@@ -338,17 +338,19 @@ fn a_subgrid_that_does_not_stretch_sizes_its_own_columns_to_its_content() {
         ..Default::default()
     };
     let subgrid = tree.new_with_children(subgrid, &[square]).unwrap();
-    let root = Style { display: Display::Grid, grid_template_columns: vec![length(150.0)], ..Default::default() };
-    let root = tree.new_with_children(root, &[subgrid]).unwrap();
-    // A square that is 60px wide unless its grid area stretches it
-    tree.compute_layout_with_measure(root, Size::MAX_CONTENT, |known, _, _, _, _| {
-        let width = known.width.unwrap_or(60.0);
-        Size { width, height: known.height.unwrap_or(width) }
-    })
-    .unwrap();
+    // The square is 60px wide unless its grid area stretches it. It fits in the first area, and not in the second.
+    for area in [150.0, 40.0] {
+        let root = Style { display: Display::Grid, grid_template_columns: vec![length(area)], ..Default::default() };
+        let root = tree.new_with_children(root, &[subgrid]).unwrap();
+        tree.compute_layout_with_measure(root, Size::MAX_CONTENT, |known, _, _, _, _| {
+            let width = known.width.unwrap_or(60.0);
+            Size { width, height: known.height.unwrap_or(width) }
+        })
+        .unwrap();
 
-    assert_eq!(tree.layout(root).unwrap().size.height, 60.0);
-    assert_eq!(tree.layout(square).unwrap().size, Size { width: 60.0, height: 60.0 });
+        assert_eq!(tree.layout(root).unwrap().size.height, 60.0);
+        assert_eq!(tree.layout(square).unwrap().size, Size { width: 60.0, height: 60.0 });
+    }
 }
 
 /// A percentage gap of a subgrid refers to its content box, which the parent rows size: it is cyclic while the parent

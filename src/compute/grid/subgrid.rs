@@ -19,7 +19,7 @@ use crate::style::{
     MinTrackSizingFunction, Position, SynthesizedBaseline,
 };
 use crate::tree::{LayoutPartialTree, LayoutPartialTreeExt, NodeId};
-use crate::util::sys::{f32_max, Box, GridTrackVec, Vec};
+use crate::util::sys::{f32_max, f32_min, Box, GridTrackVec, Vec};
 use super::track_sizing::{
     determine_if_item_crosses_flexible_or_intrinsic_tracks, resolve_item_track_indexes, track_sizing_algorithm,
 };
@@ -637,7 +637,7 @@ pub(super) fn size_standalone_columns<Tree: LayoutPartialTree>(
             subgrid.area.content(grid_area.map(|area| area - margin), &calc)
         };
 
-        let mut size_tracks = |content: Option<f32>| {
+        let mut size_tracks = |content: Option<f32>, available: AvailableSpace| {
             let mut tracks = subgrid.area.tracks.clone();
             let mut other_tracks = rows.to_vec();
             let mut sizing_items = subgrid.items.clone();
@@ -653,10 +653,7 @@ pub(super) fn size_standalone_columns<Tree: LayoutPartialTree>(
                 None,
                 subgrid.justify_content,
                 AlignContent::START,
-                Size {
-                    width: content.map_or(AvailableSpace::MaxContent, AvailableSpace::Definite),
-                    ..available_grid_space
-                },
+                Size { width: available, ..available_grid_space },
                 Size { width: content, ..inner_node_size },
                 &mut tracks,
                 &mut other_tracks,
@@ -670,10 +667,17 @@ pub(super) fn size_standalone_columns<Tree: LayoutPartialTree>(
         let stretches = placed.justify_self == AlignSelf::STRETCH
             && !placed.margin.left.is_auto()
             && !placed.margin.right.is_auto();
-        let max_content = (!stretches && subgrid.area.size.is_none()).then(|| size_tracks(None)).filter(|tracks| {
-            content.map_or(true, |content| sum_f64(tracks.iter().map(|track| track.base_size)) <= content)
-        });
-        let tracks = max_content.unwrap_or_else(|| size_tracks(content));
+        let extent = |tracks: &[GridTrack]| sum_f64(tracks.iter().map(|track| track.base_size));
+        let fit_content = match content {
+            Some(content) if !stretches && subgrid.area.size.is_none() => {
+                let max_content = extent(&size_tracks(None, AvailableSpace::MaxContent));
+                let min_content = extent(&size_tracks(None, AvailableSpace::MinContent));
+                Some(f32_min(max_content, f32_max(min_content, content)))
+            }
+            _ => content,
+        };
+        let tracks =
+            size_tracks(fit_content, fit_content.map_or(AvailableSpace::MaxContent, AvailableSpace::Definite));
 
         let node = subgrid.area.node;
         for item in items.iter_mut() {
