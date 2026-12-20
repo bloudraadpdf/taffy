@@ -501,3 +501,54 @@ fn the_edges_of_a_subgrid_in_the_own_columns_of_a_subgrid_are_extra_margins_ther
 
     assert_eq!((rows, text), (vec![25.0], Size { width: 160.0, height: 25.0 }));
 }
+
+/// The measure of an item with the aspect ratio 1 and no content
+fn square(known: Size<Option<f32>>) -> Size<f32> {
+    let extent = known.width.or(known.height).unwrap_or(0.0);
+    Size { width: known.width.unwrap_or(extent), height: known.height.unwrap_or(extent) }
+}
+
+/// While a grid sizes its columns, a row with a definite maximum has that size, for the items of its subgrids too (CSS
+/// Grid 2 §12.1)
+#[test]
+fn an_item_takes_the_rows_of_the_parent_while_the_parent_sizes_its_columns() {
+    let mut taffy: TaffyTree<()> = TaffyTree::new();
+    let item = taffy
+        .new_leaf_with_context(Style { grid_row: Line { start: line(1), end: span(2) }, min_size: zero(), ..Default::default() }, ())
+        .unwrap();
+    let subgrid = taffy
+        .new_with_children(
+            Style {
+                display: Display::Grid,
+                grid_row: Line { start: line(1), end: span(2) },
+                grid_subgridded_axes: Size { width: false, height: true },
+                grid_normal_gap: Size { width: true, height: true },
+                ..Default::default()
+            },
+            &[item],
+        )
+        .unwrap();
+    let other = taffy.new_leaf_with_context(Style::default(), ()).unwrap();
+    let root = taffy
+        .new_with_children(
+            Style {
+                display: Display::Grid,
+                grid_template_rows: vec![length(100.0), length(92.0)],
+                grid_template_columns: vec![auto(), length(10.0)],
+                justify_content: Some(JustifyContent::START),
+                ..Default::default()
+            },
+            &[subgrid, other],
+        )
+        .unwrap();
+    taffy
+        .compute_layout_with_measure_and_calc(
+            root,
+            Size::MAX_CONTENT,
+            |inputs, _, _, _| square(inputs.known_dimensions),
+            |_, _| 0.0,
+        )
+        .unwrap();
+    assert_eq!(taffy.layout(root).unwrap().size, Size { width: 202.0, height: 192.0 });
+    assert_eq!(taffy.layout(item).unwrap().size, Size { width: 192.0, height: 192.0 });
+}

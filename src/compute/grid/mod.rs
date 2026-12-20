@@ -375,7 +375,7 @@ pub fn compute_grid_layout<Tree: LayoutGridContainer>(
     drop(grid_auto_rows);
     drop(grid_auto_columns);
     drop(style);
-    subgrid::hand_over_tracks(tree, &subgrid_spans, None, None, false);
+    subgrid::hand_over_definite_rows(tree, &subgrid_spans, &rows, final_row_counts, inner_node_size.height);
 
     // 6. Track Sizing
 

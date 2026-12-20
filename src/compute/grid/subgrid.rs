@@ -817,10 +817,12 @@ pub(super) fn sizing_items(items: &mut [GridItem], axis: AbstractAxis) -> usize 
     items.iter().take_while(|item| item.sizes_tracks(axis)).count()
 }
 
-/// The parent tracks of one subgridded axis
+/// The parent tracks of one subgridded axis, with the sizes that `size` gives. They have no sizes if a spanned track has
+/// none.
 fn axis_tracks<S: CheapCloneStr>(
     span: &SpanAxis<S>,
     tracks: Option<(&[GridTrack], TrackCounts)>,
+    size: impl Fn(&GridTrack) -> Option<f32>,
     aligned: bool,
 ) -> SubgridAxisTracks<S> {
     let Some((tracks, counts)) = tracks else {
@@ -830,7 +832,7 @@ fn axis_tracks<S: CheapCloneStr>(
     let last = span.lines.end.into_track_vec_index(counts);
     // The spanned tracks and the gutters between them
     let spanned = &tracks[first + 1..last];
-    let mut sizes: Vec<f32> = spanned.iter().step_by(2).map(|track| track.base_size).collect();
+    let mut sizes: Option<Vec<f32>> = spanned.iter().step_by(2).map(&size).collect();
     let mut gutters: Vec<f32> = (1..spanned.len())
         .step_by(2)
         .map(|index| {
@@ -838,15 +840,37 @@ fn axis_tracks<S: CheapCloneStr>(
                 let (before, after) = (&spanned[index - 1], &spanned[index + 1]);
                 after.offset - (before.offset + before.base_size)
             } else {
-                spanned[index].base_size
+                size(&spanned[index]).unwrap_or(0.0)
             }
         })
         .collect();
     if span.reversed {
-        sizes.reverse();
+        if let Some(sizes) = &mut sizes {
+            sizes.reverse();
+        }
         gutters.reverse();
     }
-    SubgridAxisTracks { line_names: span.line_names.clone(), sizes: Some(sizes), gutters }
+    SubgridAxisTracks { line_names: span.line_names.clone(), sizes, gutters }
+}
+
+/// Gives each subgrid of `spans` the rows of its span that have a definite maximum size, for the grid height `height`,
+/// while the parent sizes its columns (CSS Grid 2 §12.1). The columns have no sizes yet.
+pub(super) fn hand_over_definite_rows<Tree: LayoutGridContainer>(
+    tree: &mut Tree,
+    spans: &[SubgridSpan<Tree::CustomIdent>],
+    rows: &[GridTrack],
+    counts: TrackCounts,
+    height: Option<f32>,
+) {
+    for span in spans {
+        let size =
+            |row: &GridTrack| row.max_track_sizing_function.definite_value(height, |val, basis| tree.calc(val, basis));
+        let tracks = SubgridTracks {
+            columns: span.axes.width.as_ref().map(|axis| axis_tracks(axis, None, size, false)),
+            rows: span.axes.height.as_ref().map(|axis| axis_tracks(axis, Some((rows, counts)), size, false)),
+        };
+        tree.set_subgrid_tracks(span.node, tracks);
+    }
 }
 
 /// Gives each subgrid of `spans` the parent tracks of its span (CSS Grid 2 §9): their line names, and their sizes and
@@ -859,10 +883,11 @@ pub(super) fn hand_over_tracks<Tree: LayoutGridContainer>(
     rows: Option<(&[GridTrack], TrackCounts)>,
     aligned: bool,
 ) {
+    let size = |track: &GridTrack| Some(track.base_size);
     for span in spans {
         let tracks = SubgridTracks {
-            columns: span.axes.width.as_ref().map(|axis| axis_tracks(axis, columns, aligned)),
-            rows: span.axes.height.as_ref().map(|axis| axis_tracks(axis, rows, aligned)),
+            columns: span.axes.width.as_ref().map(|axis| axis_tracks(axis, columns, size, aligned)),
+            rows: span.axes.height.as_ref().map(|axis| axis_tracks(axis, rows, size, aligned)),
         };
         tree.set_subgrid_tracks(span.node, tracks);
     }
