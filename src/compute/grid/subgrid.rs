@@ -15,7 +15,7 @@ use super::types::{
 use super::OriginZeroLine;
 use crate::geometry::{AbsoluteAxis, AbstractAxis, Line, Rect, Size};
 use crate::style::{
-    AlignContent, AlignItems, AvailableSpace, JustifyContent, LengthPercentage, MaxTrackSizingFunction,
+    AlignContent, AlignItems, AlignSelf, AvailableSpace, JustifyContent, LengthPercentage, MaxTrackSizingFunction,
     MinTrackSizingFunction, Position, SynthesizedBaseline,
 };
 use crate::tree::{LayoutPartialTree, LayoutPartialTreeExt, NodeId};
@@ -637,31 +637,43 @@ pub(super) fn size_standalone_columns<Tree: LayoutPartialTree>(
             subgrid.area.content(grid_area.map(|area| area - margin), &calc)
         };
 
-        let mut tracks = subgrid.area.tracks.clone();
-        let mut other_tracks = rows.to_vec();
-        let mut sizing_items = subgrid.items.clone();
-        resolve_item_track_indexes(&mut sizing_items, subgrid.counts, counts.height);
-        determine_if_item_crosses_flexible_or_intrinsic_tracks(&mut sizing_items, &tracks, &other_tracks);
-        track_sizing_algorithm(
-            tree,
-            AbstractAxis::Inline,
-            subgrid.item_inline_axis,
-            subgrid.synthesized_baseline,
-            content,
-            None,
-            None,
-            subgrid.justify_content,
-            AlignContent::START,
-            Size {
-                width: content.map_or(AvailableSpace::MaxContent, AvailableSpace::Definite),
-                ..available_grid_space
-            },
-            Size { width: content, ..inner_node_size },
-            &mut tracks,
-            &mut other_tracks,
-            &mut sizing_items,
-            get_track_size_estimate,
-        );
+        let mut size_tracks = |content: Option<f32>| {
+            let mut tracks = subgrid.area.tracks.clone();
+            let mut other_tracks = rows.to_vec();
+            let mut sizing_items = subgrid.items.clone();
+            resolve_item_track_indexes(&mut sizing_items, subgrid.counts, counts.height);
+            determine_if_item_crosses_flexible_or_intrinsic_tracks(&mut sizing_items, &tracks, &other_tracks);
+            track_sizing_algorithm(
+                tree,
+                AbstractAxis::Inline,
+                subgrid.item_inline_axis,
+                subgrid.synthesized_baseline,
+                content,
+                None,
+                None,
+                subgrid.justify_content,
+                AlignContent::START,
+                Size {
+                    width: content.map_or(AvailableSpace::MaxContent, AvailableSpace::Definite),
+                    ..available_grid_space
+                },
+                Size { width: content, ..inner_node_size },
+                &mut tracks,
+                &mut other_tracks,
+                &mut sizing_items,
+                get_track_size_estimate,
+            );
+            tracks
+        };
+        // A subgrid with an automatic width that does not stretch has its fit-content width in its grid area (CSS Grid
+        // 2 §6.2)
+        let stretches = placed.justify_self == AlignSelf::STRETCH
+            && !placed.margin.left.is_auto()
+            && !placed.margin.right.is_auto();
+        let max_content = (!stretches && subgrid.area.size.is_none()).then(|| size_tracks(None)).filter(|tracks| {
+            content.map_or(true, |content| sum_f64(tracks.iter().map(|track| track.base_size)) <= content)
+        });
+        let tracks = max_content.unwrap_or_else(|| size_tracks(content));
 
         let node = subgrid.area.node;
         for item in items.iter_mut() {

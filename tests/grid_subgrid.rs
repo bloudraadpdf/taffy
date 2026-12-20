@@ -323,6 +323,34 @@ fn a_subgrid_sizes_its_own_columns_before_its_parent_sizes_its_rows() {
     assert_eq!(tree.layout(text).unwrap().size, Size { width: 80.0, height: 50.0 });
 }
 
+/// A subgrid that does not stretch on its own columns has its fit-content width there (CSS Grid 2 §6.2): its parent sizes
+/// its row for the item at that width, not at the width of the grid area. WPT
+/// `css-grid/grid-lanes/.../row-auto-placed-subgrid-standalone-columns-006`.
+#[test]
+fn a_subgrid_that_does_not_stretch_sizes_its_own_columns_to_its_content() {
+    let mut tree = TaffyTree::<()>::new();
+    tree.disable_rounding();
+    let square = tree.new_leaf(Style::default()).unwrap();
+    let subgrid = Style {
+        display: Display::Grid,
+        grid_subgridded_axes: Size { width: false, height: true },
+        justify_self: Some(AlignSelf::START),
+        ..Default::default()
+    };
+    let subgrid = tree.new_with_children(subgrid, &[square]).unwrap();
+    let root = Style { display: Display::Grid, grid_template_columns: vec![length(150.0)], ..Default::default() };
+    let root = tree.new_with_children(root, &[subgrid]).unwrap();
+    // A square that is 60px wide unless its grid area stretches it
+    tree.compute_layout_with_measure(root, Size::MAX_CONTENT, |known, _, _, _, _| {
+        let width = known.width.unwrap_or(60.0);
+        Size { width, height: known.height.unwrap_or(width) }
+    })
+    .unwrap();
+
+    assert_eq!(tree.layout(root).unwrap().size.height, 60.0);
+    assert_eq!(tree.layout(square).unwrap().size, Size { width: 60.0, height: 60.0 });
+}
+
 /// A percentage gap of a subgrid refers to its content box, which the parent rows size: it is cyclic while the parent
 /// sizes them, and resolves against zero (CSS Grid 2 §9, CSS Box Alignment 3 §8.1). The rows keep the 10px of their
 /// items; the subgrid then has its 50% gap of its 20px. WPT `css-grid/subgrid/grid-gap-003`.
