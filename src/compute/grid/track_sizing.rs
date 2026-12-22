@@ -1299,6 +1299,14 @@ fn expand_flexible_tracks<Tree: LayoutPartialTree>(
         AvailableSpace::MinContent => 0.0,
         // Otherwise, if the free space is an indefinite length:
         AvailableSpace::MaxContent => {
+            let mut item_sizer = IntrinsicSizeMeasurer {
+                tree,
+                other_axis_tracks,
+                axis,
+                item_inline_axis,
+                inner_node_size,
+                get_track_size_estimate,
+            };
             // The used flex fraction is the maximum of:
             let flex_fraction = f32_max(
                 // For each flexible track, if the flexible track’s flex factor is greater than one,
@@ -1317,29 +1325,14 @@ fn expand_flexible_tracks<Tree: LayoutPartialTree>(
                     .max_by(|a, b| a.total_cmp(b))
                     .unwrap_or(0.0),
                 // For each grid item that crosses a flexible track, the result of finding the size of an fr using all the grid tracks
-                // that the item crosses and a space to fill of the item’s max-content contribution.
+                // that the item crosses and a space to fill of the item’s max-content contribution (an outer size: with the
+                // margins and the baseline shims of the item).
                 items
                     .iter_mut()
                     .filter(|item| item.crosses_flexible_track(axis))
                     .map(|item| {
-                        let tracks = &axis_tracks[item.track_range_excluding_lines(axis)];
-                        let grid_area_size = item.grid_area_size_cached(
-                            axis,
-                            axis_tracks,
-                            other_axis_tracks,
-                            inner_node_size,
-                            |track, basis| get_track_size_estimate(track, basis, tree),
-                            &|val, basis| tree.calc(val, basis),
-                        );
-                        let available_space = grid_area_size.with(axis, None);
-                        let max_content_contribution = item.max_content_contribution_cached(
-                            axis,
-                            tree,
-                            grid_area_size,
-                            item_inline_axis,
-                            available_space,
-                        );
-                        find_size_of_fr(tracks, max_content_contribution)
+                        let max_content_contribution = item_sizer.max_content_contribution(item, axis_tracks);
+                        find_size_of_fr(&axis_tracks[item.track_range_excluding_lines(axis)], max_content_contribution)
                     })
                     .max_by(|a, b| a.total_cmp(b))
                     .unwrap_or(0.0),
