@@ -1,6 +1,6 @@
 //! Implements the track sizing algorithm
 //! <https://www.w3.org/TR/css-grid-1/#layout-algorithm>
-use super::types::{GridItem, GridTrack, GridTrackKind, TrackCounts};
+use super::types::{GridItem, GridItemOrigin, GridTrack, GridTrackKind, TrackCounts};
 use super::util::{sum_f64, sum_f64_option};
 use crate::geometry::{AbsoluteAxis, AbstractAxis, Line, Size};
 use crate::style::{AlignContent, AlignContentKeyword, AvailableSpace, BaselineGroup, SynthesizedBaseline};
@@ -420,22 +420,19 @@ fn flush_planned_base_size_increases(tracks: &mut [GridTrack]) {
     }
 }
 
-/// Add any planned growth limit increases to the growth limit after a round of distributing space to growth limits
-/// Reset the planed growth limit increase to zero ready for the next round.
+/// Add the planned growth limit increase of each affected track to its growth limit after a round of distributing space
+/// to growth limits. An infinite growth limit becomes the base size plus the increase, also when the increase is zero.
+/// Remove the planned growth limit increases ready for the next round.
 #[inline(always)]
 fn flush_planned_growth_limit_increases(tracks: &mut [GridTrack], set_infinitely_growable: bool) {
     for track in tracks {
-        if track.growth_limit_planned_increase > 0.0 {
-            track.growth_limit = if track.growth_limit == f32::INFINITY {
-                track.base_size + track.growth_limit_planned_increase
-            } else {
-                track.growth_limit + track.growth_limit_planned_increase
-            };
-            track.infinitely_growable = set_infinitely_growable;
-        } else {
-            track.infinitely_growable = false;
+        let was_infinite = track.growth_limit == f32::INFINITY;
+        let planned_increase = track.growth_limit_planned_increase.take();
+        if let Some(increase) = planned_increase {
+            let affected_size = if was_infinite { track.base_size } else { track.growth_limit };
+            track.growth_limit = affected_size + increase;
         }
-        track.growth_limit_planned_increase = 0.0
+        track.infinitely_growable = set_infinitely_growable && was_infinite && planned_increase.is_some();
     }
 }
 
@@ -687,6 +684,10 @@ fn resolve_intrinsic_track_sizes<Tree: LayoutPartialTree>(
                     _ if track.min_track_sizing_function.0.is_calc() => track.base_size,
                     _ => unreachable!(),
                 };
+                if item.origin == GridItemOrigin::SubgridEdge {
+                    axis_tracks[track_index as usize].base_size = new_base_size;
+                    continue;
+                }
                 let growth_limit_min_content_contribution = if !item.overflow.get(axis).is_scroll_container() {
                     Some(item_sizer.min_content_contribution(item, axis_tracks))
                 } else {
@@ -703,39 +704,34 @@ fn resolve_intrinsic_track_sizes<Tree: LayoutPartialTree>(
                     // If item is not a scroll container, then increase the growth limit to at least the
                     // size of the min-content contribution
                     if let Some(min_content_contribution) = growth_limit_min_content_contribution {
-                        track.growth_limit_planned_increase =
-                            f32_max(track.growth_limit_planned_increase, min_content_contribution);
+                        track.plan_growth_limit_increase(min_content_contribution);
                     }
 
                     // Always increase the growth limit to at least the size of the *fit-content limited*
                     // max-content contribution
                     let fit_content_limit = track.fit_content_limit(axis_inner_node_size);
                     let max_content_contribution = f32_min(growth_limit_max_content_contribution, fit_content_limit);
-                    track.growth_limit_planned_increase =
-                        f32_max(track.growth_limit_planned_increase, max_content_contribution);
+                    track.plan_growth_limit_increase(max_content_contribution);
                 } else if track.max_track_sizing_function.is_max_content_alike()
                     || track.max_track_sizing_function.uses_percentage() && axis_inner_node_size.is_none()
                 {
                     // If the container size is indefinite and has not yet been resolved then percentage sized
                     // tracks should be treated as auto (this matches Chrome's behaviour and seems sensible)
-                    track.growth_limit_planned_increase =
-                        f32_max(track.growth_limit_planned_increase, growth_limit_max_content_contribution);
+                    track.plan_growth_limit_increase(growth_limit_max_content_contribution);
                 } else if track.max_track_sizing_function.is_intrinsic() {
-                    track.growth_limit_planned_increase =
-                        f32_max(track.growth_limit_planned_increase, growth_limit_intrinsic_min_content_contribution);
+                    track.plan_growth_limit_increase(growth_limit_intrinsic_min_content_contribution);
                 }
             }
 
             for track in axis_tracks.iter_mut() {
-                if track.growth_limit_planned_increase > 0.0 {
+                if let Some(contribution) = track.growth_limit_planned_increase.take() {
                     track.growth_limit = if track.growth_limit == f32::INFINITY {
-                        track.growth_limit_planned_increase
+                        contribution
                     } else {
-                        f32_max(track.growth_limit, track.growth_limit_planned_increase)
+                        f32_max(track.growth_limit, contribution)
                     };
                 }
                 track.infinitely_growable = false;
-                track.growth_limit_planned_increase = 0.0;
                 if track.growth_limit < track.base_size {
                     track.growth_limit = track.base_size;
                 }
@@ -952,17 +948,14 @@ fn resolve_intrinsic_track_sizes<Tree: LayoutPartialTree>(
             let has_intrinsic_max_track_sizing_function =
                 move |track: &GridTrack| !track.max_track_sizing_function.has_definite_value(axis_inner_node_size);
             for item in batch.iter_mut() {
-                let axis_min_content_size = item_sizer.min_content_contribution(item, axis_tracks);
-                let space = axis_min_content_size;
+                let space = item_sizer.min_content_contribution(item, axis_tracks);
                 let tracks = &mut axis_tracks[item.track_range_excluding_lines(axis)];
-                if space > 0.0 {
-                    distribute_item_space_to_growth_limit(
-                        space,
-                        tracks,
-                        has_intrinsic_max_track_sizing_function,
-                        inner_node_size.get(axis),
-                    );
-                }
+                distribute_item_space_to_growth_limit(
+                    space,
+                    tracks,
+                    has_intrinsic_max_track_sizing_function,
+                    inner_node_size.get(axis),
+                );
             }
             // Mark any tracks whose growth limit changed from infinite to finite in this step as infinitely growable for the next step.
             flush_planned_growth_limit_increases(axis_tracks, true);
@@ -975,17 +968,14 @@ fn resolve_intrinsic_track_sizes<Tree: LayoutPartialTree>(
                     || (track.max_track_sizing_function.uses_percentage() && axis_inner_node_size.is_none())
             };
             for item in batch.iter_mut() {
-                let axis_max_content_size = item_sizer.max_content_contribution(item, axis_tracks);
-                let space = axis_max_content_size;
+                let space = item_sizer.max_content_contribution(item, axis_tracks);
                 let tracks = &mut axis_tracks[item.track_range_excluding_lines(axis)];
-                if space > 0.0 {
-                    distribute_item_space_to_growth_limit(
-                        space,
-                        tracks,
-                        has_max_content_max_track_sizing_function,
-                        inner_node_size.get(axis),
-                    );
-                }
+                distribute_item_space_to_growth_limit(
+                    space,
+                    tracks,
+                    has_max_content_max_track_sizing_function,
+                    inner_node_size.get(axis),
+                );
             }
             // Mark any tracks whose growth limit changed from infinite to finite in this step as infinitely growable for the next step.
             flush_planned_growth_limit_increases(axis_tracks, false);
@@ -1173,13 +1163,6 @@ fn distribute_item_space_to_growth_limit(
     track_is_affected: impl Fn(&GridTrack) -> bool,
     axis_inner_node_size: Option<f32>,
 ) {
-    // Skip this distribution if there is either
-    //   - no space to distribute
-    //   - no affected tracks to distribute space to
-    if space == 0.0 || tracks.iter().filter(|track| track_is_affected(track)).count() == 0 {
-        return;
-    }
-
     // 1. Find the space to distribute
     let track_sizes = sum_f64(tracks.iter().map(|track| {
         if track.growth_limit == f32::INFINITY {
@@ -1215,7 +1198,7 @@ fn distribute_item_space_to_growth_limit(
         distribute_space_up_to_limits(
             remaining,
             tracks,
-            track_is_affected,
+            &track_is_affected,
             |_| 1.0,
             affected_size,
             |track| track.fit_content_limit(axis_inner_node_size),
@@ -1224,13 +1207,10 @@ fn distribute_item_space_to_growth_limit(
 
     // 4. For each affected track, if the track’s item-incurred increase is larger than the track’s planned increase
     // set the track’s planned increase to that value.
-    for track in tracks.iter_mut() {
-        if track.item_incurred_increase > track.growth_limit_planned_increase {
-            track.growth_limit_planned_increase = track.item_incurred_increase;
-        }
-
+    for track in tracks.iter_mut().filter(|track| track_is_affected(track)) {
         // Reset the item_incurresed increase ready for the next space distribution
-        track.item_incurred_increase = 0.0;
+        let increase = core::mem::take(&mut track.item_incurred_increase);
+        track.plan_growth_limit_increase(increase);
     }
 }
 

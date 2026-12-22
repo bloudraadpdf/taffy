@@ -2,7 +2,7 @@
 use crate::{
     prelude::TaffyZero,
     style::{LengthPercentage, MaxTrackSizingFunction, MinTrackSizingFunction},
-    util::sys::f32_min,
+    util::sys::{f32_max, f32_min},
     CompactLength,
 };
 
@@ -55,8 +55,9 @@ pub(in super::super) struct GridTrack {
     pub item_incurred_increase: f32,
     /// A temporary scratch value when "distributing space" to avoid clobbering the main variable
     pub base_size_planned_increase: f32,
-    /// A temporary scratch value when "distributing space" to avoid clobbering the main variable
-    pub growth_limit_planned_increase: f32,
+    /// A temporary scratch value when "distributing space" to avoid clobbering the main variable. `None` for a track
+    /// that the step does not affect: its growth limit stays as it is, also when it is infinite.
+    pub growth_limit_planned_increase: Option<f32>,
     /// A temporary scratch value when "distributing space"
     /// See: https://www.w3.org/TR/css3-grid-layout/#infinitely-growable
     pub infinitely_growable: bool,
@@ -81,9 +82,14 @@ impl GridTrack {
             content_alignment_adjustment: 0.0,
             item_incurred_increase: 0.0,
             base_size_planned_increase: 0.0,
-            growth_limit_planned_increase: 0.0,
+            growth_limit_planned_increase: None,
             infinitely_growable: false,
         }
+    }
+
+    /// Makes the planned increase of the growth limit of this affected track at least `increase` (CSS Grid 1 §11.5.1)
+    pub fn plan_growth_limit_increase(&mut self, increase: f32) {
+        self.growth_limit_planned_increase = Some(f32_max(self.growth_limit_planned_increase.unwrap_or(0.0), increase));
     }
 
     /// Create new GridTrack representing an actual track (not a gutter)

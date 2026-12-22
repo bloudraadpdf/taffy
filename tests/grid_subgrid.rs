@@ -147,6 +147,37 @@ fn an_empty_subgrid_gives_its_edges_to_its_edge_tracks() {
     assert_eq!(column_sizes(&tree, root), [15.0, 25.0, 5.0]);
 }
 
+/// The gap of the subgrid is narrower than that of its parent, thus its items reach into the parent gutters: the first
+/// one needs no space in its track, which still holds the padding. WPT `css-grid/subgrid/item-percentage-height-001`.
+#[test]
+fn an_edge_track_holds_the_edge_of_its_subgrid_next_to_a_wider_gutter() {
+    let style = Style {
+        padding: Rect { left: length(5.0), right: length(10.0), top: zero(), bottom: zero() },
+        gap: Size { width: length(40.0), height: zero() },
+        ..Default::default()
+    };
+    let items = [item(0.0, Line { start: line(1), end: auto() }), item(100.0, Line { start: line(2), end: auto() })];
+    let (tree, root, _, _) = lay_out(style.clone(), &items, 60.0);
+    assert_eq!(column_sizes(&tree, root), [5.0, 100.0, 5.0]);
+
+    let (tree, root, _, _) = lay_out(style, &[], 60.0);
+    assert_eq!(column_sizes(&tree, root), [5.0, 10.0, 5.0]);
+}
+
+/// The hypothetical items at the edges of a subgrid have no content: they do not limit the growth of their tracks
+#[test]
+fn the_edges_of_a_subgrid_do_not_limit_the_growth_of_its_tracks() {
+    let mut tree = TaffyTree::<()>::new();
+    tree.disable_rounding();
+    let subgrid = Style { grid_column: Line { start: line(1), end: span(3) }, ..column_subgrid(Style::default()) };
+    let subgrid = tree.new_leaf(subgrid).unwrap();
+    let item = tree.new_leaf(item(100.0, Line { start: line(3), end: span(2) })).unwrap();
+    let style = Style { display: Display::Grid, grid_template_columns: vec![auto(); 4], ..Default::default() };
+    let root = tree.new_with_children(style, &[subgrid, item]).unwrap();
+    tree.compute_layout(root, Size::MAX_CONTENT).unwrap();
+    assert_eq!(column_sizes(&tree, root), [0.0, 0.0, 50.0, 50.0]);
+}
+
 #[test]
 fn an_empty_subgrid_gives_its_gutters_to_the_tracks_that_it_spans() {
     let (tree, root, _, _) =

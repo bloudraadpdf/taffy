@@ -510,8 +510,8 @@ mod tests {
     fn an_unspanned_flexible_track_does_not_remove_the_automatic_minimum() {
         for horizontal in [true, false] {
             for (tracks, item_span, expected) in [
-                (vec![auto(), auto(), fr(1.0)], 2, 40.0),
-                (vec![auto(), auto(), auto()], 2, 40.0),
+                (vec![auto(), auto(), fr(1.0)], 2, 80.0),
+                (vec![auto(), auto(), auto()], 2, 80.0),
                 (vec![auto(), fr(1.0), fr(1.0)], 2, 0.0),
                 (vec![fr(1.0), fr(1.0), fr(1.0)], 1, 80.0),
             ] {
@@ -520,7 +520,8 @@ mod tests {
                     .new_leaf(Style { size: Size { width: length(80.0), height: length(80.0) }, ..Default::default() })
                     .unwrap();
                 let spanned_tracks = Line { start: line(1), end: span(item_span) };
-                let probe_track = Line { start: line(item_span as i16), end: span(1) };
+                // The probe is after the item: an empty item in a track of the item gives that track a growth limit of 0.
+                let probe_track = Line { start: line(item_span as i16 + 1), end: span(1) };
                 let first_track = Line { start: line(1), end: span(1) };
                 let item = tree
                     .new_with_children(
@@ -557,9 +558,9 @@ mod tests {
                     )
                     .unwrap();
                 tree.compute_layout(grid, Size::MAX_CONTENT).unwrap();
-                let size = tree.layout(probe).unwrap().size;
+                let location = tree.layout(probe).unwrap().location;
                 assert_eq!(
-                    if horizontal { size.width } else { size.height },
+                    if horizontal { location.x } else { location.y },
                     expected,
                     "horizontal:{horizontal}; span:{item_span}"
                 );

@@ -527,9 +527,10 @@ fn subgrid_items<Tree: LayoutGridContainer>(
             place(item, AbsoluteAxis::Vertical);
         }
     }
-    // A hypothetical empty item in each edge track of a subgridded axis that no item sizes carries the margin, border,
-    // padding and scrollbar gutter of the subgrid at that edge into the sizes of the parent tracks (CSS Grid 2 §9). A
-    // subgrid without items on the axis is an empty item in each track that it spans, so its gutters widen it too.
+    // A hypothetical empty item in each edge track of a subgridded axis carries the margin, border, padding and
+    // scrollbar gutter of the subgrid at that edge into the size of the parent track (CSS Grid 2 §9), also when a
+    // narrower gap makes the contribution of the real items there smaller. A subgrid without items on the axis is an
+    // empty item in each track that it spans, so its gutters widen it too.
     let mut edge_items = Vec::new();
     for axis in [AbsoluteAxis::Horizontal, AbsoluteAxis::Vertical] {
         let Some(span_axis) = span.axis(axis).filter(|span_axis| span_axis.lines.span() > 0) else {
@@ -537,17 +538,9 @@ fn subgrid_items<Tree: LayoutGridContainer>(
         };
         let (first, last) = (span_axis.lines.start, span_axis.lines.end - 1u16);
         let edge = rect_axis(edges, axis);
-        let sizing_lines: Vec<Line<OriginZeroLine>> =
-            local.iter().filter(|item| item.sizes_tracks.get_abs(axis)).map(|item| axis_lines(item, axis)).collect();
-        let (tracks, gutter) = if sizing_lines.is_empty() {
-            ((first.0..=last.0).map(OriginZeroLine).collect(), gutter_margin(axis))
-        } else {
-            let mut tracks = Vec::from([first, last]);
-            tracks.dedup();
-            tracks.retain(|track| !sizing_lines.iter().any(|lines| lines.start <= *track && lines.end > *track));
-            (tracks, 0.0)
-        };
-        edge_items.extend(tracks.into_iter().map(|track| {
+        let empty = !local.iter().any(|item| item.sizes_tracks.get_abs(axis));
+        let spanned = (first.0..=last.0).filter(|_| empty).map(|track| (OriginZeroLine(track), gutter_margin(axis)));
+        edge_items.extend([(first, 0.0), (last, 0.0)].into_iter().chain(spanned).map(|(track, gutter)| {
             let margin = Line {
                 start: if track == first { edge.start } else { gutter },
                 end: if track == last { edge.end } else { gutter },
