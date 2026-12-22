@@ -145,7 +145,9 @@ where
         measure_function(
             match run_mode {
                 RunMode::ComputeSize => known_dimensions,
-                RunMode::PerformLayout => Size::NONE,
+                // The content size of the node is an output: the measure gives it only without the known sizes
+                RunMode::PerformLayout if cfg!(feature = "content_size") => Size::NONE,
+                RunMode::PerformLayout => known_dimensions,
                 RunMode::PerformHiddenLayout => unreachable!(),
             },
             available_space,
