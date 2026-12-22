@@ -21,21 +21,21 @@
     </div>
   </input>
   <expectations>
-    <node x="0" y="0" width="320" height="80">
-      <node x="0" y="0" width="320" height="40" scroll_width="0" scroll_height="0"/>
-      <node x="305" y="40" width="15" height="40"/>
-      <node x="210" y="40" width="95" height="40"/>
-      <node x="210" y="40" width="0" height="40"/>
-      <node x="210" y="40" width="0" height="40"/>
-      <node x="200" y="40" width="10" height="40"/>
-      <node x="136" y="40" width="64" height="40"/>
-      <node x="134" y="40" width="2" height="40"/>
-      <node x="130" y="40" width="4" height="40"/>
-      <node x="128" y="40" width="2" height="40"/>
-      <node x="126" y="40" width="2" height="40"/>
-      <node x="110" y="40" width="16" height="40"/>
-      <node x="95" y="40" width="15" height="40"/>
-      <node x="0" y="40" width="95" height="40"/>
+    <node x="0" y="0" width="322" height="80">
+      <node x="0" y="0" width="322" height="40" scroll_width="0" scroll_height="0"/>
+      <node x="306" y="40" width="16" height="40"/>
+      <node x="211" y="40" width="95" height="40"/>
+      <node x="211" y="40" width="0" height="40"/>
+      <node x="211" y="40" width="0" height="40"/>
+      <node x="201" y="40" width="10" height="40"/>
+      <node x="137" y="40" width="64" height="40"/>
+      <node x="135" y="40" width="2" height="40"/>
+      <node x="131" y="40" width="4" height="40"/>
+      <node x="129" y="40" width="2" height="40"/>
+      <node x="127" y="40" width="2" height="40"/>
+      <node x="111" y="40" width="16" height="40"/>
+      <node x="96" y="40" width="15" height="40"/>
+      <node x="0" y="40" width="96" height="40"/>
     </node>
   </expectations>
 </test>

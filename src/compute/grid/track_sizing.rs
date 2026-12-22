@@ -1063,14 +1063,20 @@ fn distribute_item_space_to_base_size(
             &track_limit,
         );
 
-        // 3. Distribute the remaining space to the tracks that are not affected, up to their limits
+        // 3. Distribute the remaining space to the tracks that are not affected and have no limit. The specification
+        // gives it to each track that is not affected, up to its limit. The WPT files grid-minmax-spanning-items-*-001,
+        // grid-template-*-fit-content-001 and column-track-sizing-002 do not grow a track with a limit.
         let extra_space = distribute_space_up_to_limits(
             extra_space,
             tracks,
-            |track| !track_is_affected(track),
+            |track| {
+                !track_is_affected(track)
+                    && track.growth_limit == f32::INFINITY
+                    && track.fit_content_limit(axis_inner_node_size) == f32::INFINITY
+            },
             |_| 1.0,
             get_base_size,
-            |track| f32_min(track_limit(track), track.fit_content_limit(axis_inner_node_size)),
+            |_| f32::INFINITY,
         );
 
         // 4. Distribute remaining span beyond limits (if any)
@@ -1135,12 +1141,16 @@ fn distribute_item_space_to_growth_limit(
     track_is_affected: impl Fn(&GridTrack) -> bool,
     axis_inner_node_size: Option<f32>,
 ) {
-    // Without an affected track there is no track to distribute space to
-    if !tracks.iter().any(&track_is_affected) {
-        return;
-    }
-
     // 1. Find the space to distribute
+    let track_sizes = sum_f64(tracks.iter().map(|track| {
+        if track.growth_limit == f32::INFINITY {
+            track.base_size
+        } else {
+            track.growth_limit
+        }
+    }));
+    let extra_space: f32 = f32_max(0.0, space - track_sizes);
+
     let affected_size = |track: &GridTrack| {
         if track.growth_limit == f32::INFINITY {
             track.base_size
@@ -1148,28 +1158,20 @@ fn distribute_item_space_to_growth_limit(
             track.growth_limit
         }
     };
-    let extra_space: f32 = f32_max(0.0, space - sum_f64(tracks.iter().map(affected_size)));
-
-    // 2. and 3. Distribute the space up to limits, to the affected tracks and then to the other tracks
-    let limit = |track: &GridTrack| {
-        if track.infinitely_growable || track.growth_limit == f32::INFINITY {
-            track.fit_content_limit(axis_inner_node_size)
-        } else {
-            track.growth_limit
-        }
-    };
-    let remaining =
-        distribute_space_up_to_limits(extra_space, tracks, &track_is_affected, |_| 1.0, affected_size, limit);
     let remaining = distribute_space_up_to_limits(
-        remaining,
+        extra_space,
         tracks,
-        |track| !track_is_affected(track),
+        &track_is_affected,
         |_| 1.0,
         affected_size,
-        limit,
+        |track| {
+            if track.infinitely_growable || track.growth_limit == f32::INFINITY {
+                track.fit_content_limit(axis_inner_node_size)
+            } else {
+                track.growth_limit
+            }
+        },
     );
-
-    // 4. Distribute the remaining space beyond limits
     if remaining > 0.0 {
         distribute_space_up_to_limits(
             remaining,
@@ -1181,14 +1183,12 @@ fn distribute_item_space_to_growth_limit(
         );
     }
 
-    // 5. For each track that is affected or grew, if the track’s item-incurred increase is larger than the track’s
-    // planned increase set the track’s planned increase to that value.
-    for track in tracks.iter_mut() {
+    // 4. For each affected track, if the track’s item-incurred increase is larger than the track’s planned increase
+    // set the track’s planned increase to that value.
+    for track in tracks.iter_mut().filter(|track| track_is_affected(track)) {
         // Reset the item_incurresed increase ready for the next space distribution
         let increase = core::mem::take(&mut track.item_incurred_increase);
-        if increase > 0.0 || track_is_affected(track) {
-            track.plan_growth_limit_increase(increase);
-        }
+        track.plan_growth_limit_increase(increase);
     }
 }
 

@@ -21,14 +21,14 @@
     </div>
   </input>
   <expectations>
-    <node x="0" y="0" width="320" height="80">
-      <node x="0" y="0" width="320" height="40"/>
-      <node x="309" y="40" width="11" height="40"/>
-      <node x="218" y="40" width="91" height="40"/>
-      <node x="207" y="40" width="11" height="40"/>
-      <node x="197" y="40" width="10" height="40"/>
-      <node x="187" y="40" width="10" height="40"/>
-      <node x="123" y="40" width="64" height="40"/>
+    <node x="0" y="0" width="322" height="80">
+      <node x="0" y="0" width="322" height="40"/>
+      <node x="311" y="40" width="11" height="40"/>
+      <node x="220" y="40" width="91" height="40"/>
+      <node x="209" y="40" width="11" height="40"/>
+      <node x="198" y="40" width="11" height="40"/>
+      <node x="188" y="40" width="10" height="40"/>
+      <node x="123" y="40" width="65" height="40"/>
       <node x="121" y="40" width="2" height="40"/>
       <node x="117" y="40" width="4" height="40"/>
       <node x="115" y="40" width="2" height="40"/>

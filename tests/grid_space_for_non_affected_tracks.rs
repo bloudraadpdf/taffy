@@ -38,11 +38,11 @@ fn column_widths(width: f32, gap: f32, tracks: Vec<TrackSizingFunction>, items: 
     info.columns.sizes.clone()
 }
 
-/// The space that the affected tracks cannot take within their growth limits goes to the other spanned tracks up to
-/// their growth limits, before the affected tracks grow past their limits (CSS Grid 1 §11.5.1, WPT
+/// The space that the affected tracks cannot take within their growth limits goes to the other spanned tracks without a
+/// growth limit, before the affected tracks grow past their limits (CSS Grid 2 §12.5.1, WPT
 /// `grid-content-sized-columns-resolution` and `grid-gutters-and-flex-content-001`)
 #[test]
-fn space_goes_to_non_affected_tracks_before_it_goes_beyond_limits() {
+fn space_goes_to_tracks_without_a_limit_before_it_goes_beyond_limits() {
     let up_to_30 = minmax(MinTrackSizingFunction::MAX_CONTENT, length(30.0));
     assert_eq!(column_widths(200.0, 0.0, vec![min_content(), up_to_30], &[(1, 2, 40.0, 90.0)]), [60.0, 30.0]);
 
@@ -54,13 +54,20 @@ fn space_goes_to_non_affected_tracks_before_it_goes_beyond_limits() {
     assert_eq!(column_widths(100.0, 19.0, vec![max_content(), from_20, fr(1.0)], &items), [0.0, 71.0, 0.0]);
 }
 
-/// The same order applies to growth limits (CSS Grid 1 §11.5.1): the max-content track stays at the growth limit of its
-/// own item, and the space for the max-content contribution of the spanning item goes to the other track
+/// A track that is not affected and has a growth limit takes no space (WPT `grid-minmax-spanning-items-columns-001`,
+/// `column-track-sizing-002` and `grid-template-columns-fit-content-001`)
 #[test]
-fn growth_limits_of_non_affected_tracks_grow_before_affected_tracks_grow_beyond_limits() {
+fn tracks_with_a_limit_do_not_take_the_space_of_affected_tracks() {
     let tracks = vec![
-        minmax(length(0.0), MaxTrackSizingFunction::MAX_CONTENT),
-        minmax(length(0.0), MaxTrackSizingFunction::MIN_CONTENT),
+        minmax(MinTrackSizingFunction::MIN_CONTENT, length(50.0)),
+        minmax(MinTrackSizingFunction::MAX_CONTENT, length(140.0)),
     ];
-    assert_eq!(column_widths(200.0, 0.0, tracks, &[(1, 2, 40.0, 80.0), (1, 1, 10.0, 10.0)]), [10.0, 70.0]);
+    assert_eq!(column_widths(200.0, 0.0, tracks, &[(1, 2, 50.0, 170.0)]), [50.0, 145.0]);
+
+    let tracks = vec![minmax(length(15.0), MaxTrackSizingFunction::MIN_CONTENT), max_content(), auto()];
+    let items = [(1, 1, 30.0, 70.0), (1, 2, 20.0, 60.0), (2, 1, 0.0, 0.0)];
+    assert_eq!(column_widths(100.0, 0.0, tracks, &items), [30.0, 45.0, 0.0]);
+
+    let items = [(2, 1, 50.0, 50.0), (1, 2, 30.0, 100.0)];
+    assert_eq!(column_widths(100.0, 5.0, vec![fit_content(length(40.0)), max_content()], &items), [0.0, 95.0]);
 }
