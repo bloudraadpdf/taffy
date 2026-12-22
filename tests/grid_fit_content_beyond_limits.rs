@@ -29,21 +29,13 @@ mod tests {
         info.columns.sizes.clone()
     }
 
-    /// A fit-content() track that reaches its argument is treated as having a fixed max track sizing function. When
-    /// a spanning item still needs space and no affected track with an intrinsic max track sizing function is left,
-    /// the space goes to all affected tracks (CSS Grid 2 §12.5.1): the fit-content(10px) column grows past 10px to the
-    /// 30px that the 50px item needs beside the 20px column.
+    /// The argument of fit-content() does not cap the space that a spanning item needs for its minimum contribution: the
+    /// fit-content(10px) column grows past 10px to the 30px that the 50px item needs beside the 20px column, and it shares
+    /// that space equally with an auto column. The values are those of Chrome.
     #[test]
-    fn a_spanning_item_grows_a_capped_fit_content_track_when_no_other_track_can_grow() {
-        let fit_content = minmax(MinTrackSizingFunction::AUTO, MaxTrackSizingFunction::fit_content(length(10.0)));
-        assert_eq!(column_sizes(vec![fit_content, length(20.0)]), [30.0, 20.0]);
-    }
-
-    /// An affected track with an intrinsic max track sizing function takes the space beyond the argument of a capped
-    /// fit-content() track: the auto column grows, the fit-content(10px) column stops at 10px.
-    #[test]
-    fn a_spanning_item_grows_an_intrinsic_track_before_a_capped_fit_content_track() {
-        let fit_content = minmax(MinTrackSizingFunction::AUTO, MaxTrackSizingFunction::fit_content(length(10.0)));
-        assert_eq!(column_sizes(vec![fit_content, auto()]), [10.0, 40.0]);
+    fn a_minimum_contribution_grows_a_fit_content_track_past_its_argument() {
+        let fit_content = || minmax(MinTrackSizingFunction::AUTO, MaxTrackSizingFunction::fit_content(length(10.0)));
+        assert_eq!(column_sizes(vec![fit_content(), length(20.0)]), [30.0, 20.0]);
+        assert_eq!(column_sizes(vec![fit_content(), auto()]), [25.0, 25.0]);
     }
 }
