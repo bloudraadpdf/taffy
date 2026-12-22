@@ -402,7 +402,8 @@ pub trait GridContainerStyle: CoreStyle {
 pub trait GridItemStyle: CoreStyle {
     /// The axes in which the preferred size of the item is an intrinsic size keyword (`min-content`, `max-content`
     /// or `fit-content`). Such a size is measured from the content as `auto` is, but it is not `auto`: the item does
-    /// not stretch in that axis (CSS Box Alignment 3 §6.1).
+    /// not stretch in that axis (CSS Box Alignment 3 §6.1), and its minimum contribution there is its min-content
+    /// contribution (CSS Grid 2 §12.5).
     #[inline(always)]
     fn intrinsic_preferred_size(&self) -> Size<bool> {
         Style::<Self::CustomIdent>::DEFAULT.intrinsic_preferred_size

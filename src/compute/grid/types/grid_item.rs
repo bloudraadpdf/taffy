@@ -101,6 +101,8 @@ pub(in super::super) struct GridItem {
     pub box_sizing: BoxSizing,
     /// The item's size style
     pub size: Size<Dimension>,
+    /// The axes in which the preferred size of the item is an intrinsic size keyword
+    pub intrinsic_preferred_size: Size<bool>,
     /// The item's min_size style
     pub min_size: Size<Dimension>,
     /// The item's max_size style
@@ -189,6 +191,7 @@ impl GridItem {
             overflow: style.overflow(),
             box_sizing: style.box_sizing(),
             size: style.size(),
+            intrinsic_preferred_size: style.intrinsic_preferred_size(),
             min_size: style.min_size(),
             max_size: style.max_size(),
             aspect_ratio: style.aspect_ratio(),
@@ -709,12 +712,13 @@ impl GridItem {
         let preferred_size_basis =
             preferred_size_basis(grid_area_size, axis, IntrinsicContribution::Minimum, self.is_compressible_replaced);
         let minimum_size_basis = minimum_size_basis(grid_area_size, axis);
-        if self
-            .size
-            .maybe_resolve(preferred_size_basis, |val, basis| tree.calc(val, basis))
-            .maybe_add(box_sizing_adjustment)
-            .get(axis)
-            .is_some()
+        if self.intrinsic_preferred_size.get(axis)
+            || self
+                .size
+                .maybe_resolve(preferred_size_basis, |val, basis| tree.calc(val, basis))
+                .maybe_add(box_sizing_adjustment)
+                .get(axis)
+                .is_some()
         {
             return self.min_content_contribution_cached(axis, tree, grid_area_size, item_inline_axis, grid_area_size);
         }

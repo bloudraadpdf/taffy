@@ -682,7 +682,7 @@ pub struct Style<S: CheapCloneStr = DefaultCheapStr> {
 
     // Grid child properties
     /// The axes in which the preferred size is an intrinsic size keyword: measured as `auto`, but not stretched
-    /// (CSS Box Alignment 3 §6.1).
+    /// (CSS Box Alignment 3 §6.1), and without an automatic minimum contribution (CSS Grid 2 §12.5).
     #[cfg(feature = "grid")]
     pub intrinsic_preferred_size: Size<bool>,
     /// The baseline-sharing group of the item on each axis (`width`: the columns, `height`: the rows) where its content
