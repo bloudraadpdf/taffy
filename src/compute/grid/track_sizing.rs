@@ -1063,21 +1063,24 @@ fn distribute_item_space_to_base_size(
             &track_limit,
         );
 
-        // 3. Distribute the remaining space to the tracks that are not affected and have no limit. The specification
-        // gives it to each track that is not affected, up to its limit. The WPT files grid-minmax-spanning-items-*-001,
-        // grid-template-*-fit-content-001 and column-track-sizing-002 do not grow a track with a limit.
-        let extra_space = distribute_space_up_to_limits(
-            extra_space,
-            tracks,
-            |track| {
-                !track_is_affected(track)
-                    && track.growth_limit == f32::INFINITY
-                    && track.fit_content_limit(axis_inner_node_size) == f32::INFINITY
-            },
-            |_| 1.0,
-            get_base_size,
-            |_| f32::INFINITY,
-        );
+        // 3. Distribute the remaining space to the tracks that are not affected, if none of them grows only up to a
+        // limit. The specification gives the space to each of them up to its limit (CSS Grid 2 §12.5.1). The WPT files
+        // grid-minmax-spanning-items-*-001, grid-template-*-fit-content-001 and column-track-sizing-002 give it to the
+        // affected tracks if one of the other tracks can take only a part of it.
+        let limit = |track: &GridTrack| track.fit_content_limited_growth_limit(axis_inner_node_size);
+        let grows_up_to_a_limit = |track: &GridTrack| track.base_size < limit(track) && limit(track) < f32::INFINITY;
+        let extra_space = if tracks.iter().any(|track| !track_is_affected(track) && grows_up_to_a_limit(track)) {
+            extra_space
+        } else {
+            distribute_space_up_to_limits(
+                extra_space,
+                tracks,
+                |track| !track_is_affected(track),
+                |_| 1.0,
+                get_base_size,
+                limit,
+            )
+        };
 
         // 4. Distribute remaining span beyond limits (if any)
         if extra_space > THRESHOLD {

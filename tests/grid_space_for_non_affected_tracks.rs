@@ -54,8 +54,9 @@ fn space_goes_to_tracks_without_a_limit_before_it_goes_beyond_limits() {
     assert_eq!(column_widths(100.0, 19.0, vec![max_content(), from_20, fr(1.0)], &items), [0.0, 71.0, 0.0]);
 }
 
-/// A track that is not affected and has a growth limit takes no space (WPT `grid-minmax-spanning-items-columns-001`,
-/// `column-track-sizing-002` and `grid-template-columns-fit-content-001`)
+/// A track that is not affected and has a growth limit takes no space, and with such a track in the span no track that
+/// is not affected takes space (WPT `grid-minmax-spanning-items-columns-001`, `column-track-sizing-002` and
+/// `grid-template-columns-fit-content-001`)
 #[test]
 fn tracks_with_a_limit_do_not_take_the_space_of_affected_tracks() {
     let tracks = vec![
@@ -70,4 +71,11 @@ fn tracks_with_a_limit_do_not_take_the_space_of_affected_tracks() {
 
     let items = [(2, 1, 50.0, 50.0), (1, 2, 30.0, 100.0)];
     assert_eq!(column_widths(100.0, 5.0, vec![fit_content(length(40.0)), max_content()], &items), [0.0, 95.0]);
+
+    let tracks = vec![min_content(), max_content(), fit_content(length(30.0))];
+    let items = [(2, 1, 30.0, 60.0), (1, 3, 30.0, 100.0)];
+    assert_eq!(column_widths(100.0, 5.0, tracks, &items), [0.0, 90.0, 0.0]);
+
+    let tracks = vec![minmax(length(10.0), MaxTrackSizingFunction::MIN_CONTENT), max_content()];
+    assert_eq!(column_widths(200.0, 0.0, tracks, &[(2, 1, 50.0, 50.0), (1, 2, 50.0, 80.0)]), [30.0, 50.0]);
 }
