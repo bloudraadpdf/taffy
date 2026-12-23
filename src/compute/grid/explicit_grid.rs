@@ -704,6 +704,28 @@ mod test {
         assert_eq!(auto_row_reps, 1);
     }
 
+    #[cfg(feature = "calc")]
+    #[test]
+    fn a_calculation_is_a_fixed_track_of_an_automatic_repetition() {
+        let handle = core::ptr::without_provenance::<()>(8);
+        let calculated = minmax(MinTrackSizingFunction::calc(handle), MaxTrackSizingFunction::calc(handle));
+        for tenth in [percent(0.1), calculated] {
+            let grid_style: Style<DefaultCheapStr> = Style {
+                display: Display::Grid,
+                grid_template_columns: vec![repeat(RepetitionCount::AutoFill, vec![length(20.0), tenth])],
+                ..Default::default()
+            };
+            let counts = compute_explicit_grid_size_in_axis(
+                &grid_style,
+                Some(200.0),
+                AutoRepeatStrategy::MaxRepetitionsThatDoNotOverflow,
+                |_, basis| basis * 0.1,
+                AbsoluteAxis::Horizontal,
+            );
+            assert_eq!(counts, (5, 10));
+        }
+    }
+
     #[test]
     fn explicit_grid_sizing_mix_with_padding() {
         use RepetitionCount::AutoFill;

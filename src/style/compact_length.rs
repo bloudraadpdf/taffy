@@ -370,10 +370,15 @@ impl CompactLength {
         self.0 == Self::ZERO.0
     }
 
-    /// Returns true if the value is a length or percentage value
+    /// Returns true if the value is a length, a percentage or a calculation of both
     #[inline(always)]
     pub fn is_length_or_percentage(self) -> bool {
-        matches!(self.tag(), Self::LENGTH_TAG | Self::PERCENT_TAG)
+        match self.tag() {
+            Self::LENGTH_TAG | Self::PERCENT_TAG => true,
+            #[cfg(feature = "calc")]
+            Self::CALC_TAG => true,
+            _ => false,
+        }
     }
 
     /// Returns true if the value is auto
